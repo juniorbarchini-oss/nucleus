@@ -23,7 +23,8 @@ export function checkOneResult(res, app) {
   const entry = Array.isArray(res?.checked) ? res.checked[0] : null;
   if (entry?.error) return { kind: 'error', message: entry.error };
   if (app?.checkError) return { kind: 'error', message: app.checkError };
-  if (app?.update) return { kind: 'found', message: null };
+  if (!entry || !app) return { kind: 'error', message: 'There was no answer about this app. Try again.' };
+  if (app.update) return { kind: 'found', message: null };
   return { kind: 'up-to-date', message: 'Up to date.' };
 }
 

@@ -518,6 +518,7 @@ export function App() {
   } else if (route.page === 'detail') {
     body = (
       <DetailPage
+        key={route.vmid}
         vmid={route.vmid}
         overview={overview}
         storage={storage}

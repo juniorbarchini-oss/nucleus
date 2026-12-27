@@ -90,4 +90,8 @@ test('checkOneResult reports error verbatim, update found, or up to date', () =>
   assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: null }] }, { update: null }), {
     kind: 'up-to-date', message: 'Up to date.',
   });
+  const entry = { host: 'media', name: 'radarr', error: null };
+  for (const [res, app] of [[{ checked: [] }, { update: null }], [null, { update: null }], [{ checked: [entry] }, null]]) {
+    assert.equal(checkOneResult(res, app).kind, 'error');
+  }
 });
