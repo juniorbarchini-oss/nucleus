@@ -1,0 +1,13 @@
+[Unit]
+Description=OCI Console: finish updates interrupted by a crash or a power cut
+Documentation=https://github.com/juniorbarchini-oss/nucleus
+# onboot=0 is what keeps a half-updated app off, not this order: a failure here never delays other guests.
+After=pve-guests.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oci-console recover
+
+[Install]
+WantedBy=multi-user.target

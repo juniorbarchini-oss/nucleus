@@ -1,0 +1,6 @@
+#!/bin/sh
+# -I keeps out the current folder and the caller's Python settings: this runs as root.
+exec /usr/bin/python3 -I -B -c 'import sys
+sys.path.insert(0, sys.argv.pop(1))
+from oci_console.cli import main
+sys.exit(main())' "$(dirname "$0")/../lib/oci-console" "$@"

@@ -1,0 +1,47 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: {run: {working-directory: web}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: {run: {working-directory: server}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q python3-yaml
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix: {folder: [host, dockerhost]}
+    container: python:3.13-trixie
+    defaults: {run: {working-directory: "${{ matrix.folder }}"}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update -q && apt-get install -y -q acl attr procps python3-yaml rsync tar util-linux
+      - run: /usr/bin/python3 -m tests

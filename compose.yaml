@@ -1,0 +1,25 @@
+name: nucleus
+services:
+  nucleus:
+    image: ghcr.io/juniorbarchini-oss/nucleus:1.0.0
+    container_name: nucleus
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      # Names you open the console with, besides its IP address. Separate them with commas.
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      TZ: ${TZ:-UTC}
+      # "false" never asks GitHub whether there is a new version.
+      UPDATE_CHECK: ${UPDATE_CHECK:-true}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+volumes:
+  data:

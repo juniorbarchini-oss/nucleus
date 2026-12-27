@@ -1,0 +1,40 @@
+#!/usr/bin/perl
+# Replace a stopped container's start command and variables, under Proxmox's own lock.
+# With only "terminal", make its console a shell instead: Proxmox reads that when a console opens, so
+# the container may be running. 'pct set' would leave it pending until the next start.
+# The values arrive as JSON on stdin, so they never appear in the process list.
+use strict;
+use warnings;
+
+use JSON;
+use PVE::LXC;
+use PVE::LXC::Config;
+use PVE::RPCEnvironment;
+
+PVE::RPCEnvironment->setup_default_cli_env();
+
+my $wanted = decode_json(do { local $/; <STDIN> });
+my ($vmid) = ($wanted->{vmid} // '') =~ /^([1-9][0-9]{2,8})$/ or die "invalid container\n";
+my $env = $wanted->{env} // {};
+for my $name (keys %$env) {
+    die "invalid variable\n" if $name !~ /^\w+$/a || $env->{$name} =~ /[\x00-\x08\x0a-\x1f\x7f]/;
+}
+my $entrypoint = $wanted->{entrypoint} // '';
+die "invalid start command\n" if $entrypoint =~ /[\x00-\x08\x0a-\x1f\x7f]/;
+
+PVE::LXC::Config->lock_config($vmid, sub {
+    my $conf = PVE::LXC::Config->load_config($vmid);
+    PVE::LXC::Config->check_lock($conf);
+    die "the container changed\n" if $conf->{digest} ne ($wanted->{digest} // '');
+    if ($wanted->{terminal}) {
+        $conf->{cmode} = 'shell';
+        delete $conf->{pending}->{cmode} if $conf->{pending};
+        return PVE::LXC::Config->write_config($vmid, $conf);
+    }
+    die "the container is running\n" if PVE::LXC::check_running($vmid);
+
+    delete @$conf{qw(entrypoint env)};
+    $conf->{entrypoint} = $entrypoint if length($entrypoint);
+    $conf->{env} = join("\0", map { "$_=$env->{$_}" } sort keys %$env) if %$env;
+    PVE::LXC::Config->write_config($vmid, $conf);
+});
