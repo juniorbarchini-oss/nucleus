@@ -28,6 +28,7 @@ export function DockerReviewPage({ host, name, save, tag: preferredTag, isSelf =
   const [starting, setStarting] = useState(false);
   const [waitStart, setWaitStart] = useState(() => Date.now());
   const turn = useRef(0);
+  const loads = useRef(0); // the list of versions of an app that was left is not shown for the next one
   const { review, target, error: trouble } = state;
 
   const ask = useCallback(async (wanted) => {
@@ -44,10 +45,12 @@ export function DockerReviewPage({ host, name, save, tag: preferredTag, isSelf =
   const load = useCallback(() => {
     if (back) return ask(save);
     setWaitStart(Date.now());
+    setTags([]);
+    const mine = ++loads.current;
     return loadInitial({
       getApp: () => api.get(path),
       getTags: () => api.get(`${path}/tags`),
-      onTags: setTags,
+      onTags: (list) => { if (mine === loads.current) setTags(list); },
       ask,
       dispatch,
       takeTurn: () => ++turn.current,
@@ -59,7 +62,7 @@ export function DockerReviewPage({ host, name, save, tag: preferredTag, isSelf =
   useEffect(() => {
     if (!isAdmin) return undefined;
     load();
-    return () => { turn.current += 1; };
+    return () => { turn.current += 1; loads.current += 1; };
   }, [isAdmin, load]);
 
   const start = async () => {

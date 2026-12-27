@@ -14,6 +14,8 @@ function parse(tag) {
   return { tag, prefix: found[1], parts, suffix: found[3], numbers: parts.map(BigInt) };
 }
 
+export const isVersion = (tag) => parse(tag) !== null;
+
 function compare(a, b) {
   const both = Math.min(a.numbers.length, b.numbers.length);
   for (let i = 0; i < both; i++) {
@@ -70,7 +72,7 @@ export function sorted(tags) {
 // `review` says what stops that update: [{code, message}], or null if it could not be known.
 // `place` is where the apps are: what was asked of one server is neither asked nor kept in another.
 export function makeVersions({
-  ask, store, now = Date.now, every = 6 * 3600e3, file = 'versions', key = (app) => app.vmid, name = (app) => ({ vmid: app.vmid }),
+  ask, store, now = Date.now, every = 12 * 3600e3, file = 'versions', key = (app) => app.vmid, name = (app) => ({ vmid: app.vmid }),
   pick = newer, rebuilt = false, tags = (image) => ask('tags', [image]).then((answer) => answer.tags), probe = (app, tag) => ask('check', [app.vmid, tag]), review = null, place = () => null,
 }) {
   const load = () => store.read(file, {});

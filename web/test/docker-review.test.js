@@ -175,3 +175,15 @@ test('loadInitial fails explicitly when no candidate version exists without call
   assert.equal(h.state.target, null);
   assert.equal(h.state.error, NO_VERSIONS_MESSAGE);
 });
+
+test('a version already found is reviewed at once, with a slow or failed list of the others', async () => {
+  const h = makeHarness();
+  const tags = deferred();
+  await h.load(() => Promise.resolve({ tag: '1.0.0', update: { tag: '2.0.0' } }), () => tags.promise);
+  assert.deepEqual(h.asked, ['2.0.0']);
+  tags.resolve({ tags: ['2.0.0', '1.0.0'] });
+  await new Promise((done) => { setImmediate(done); });
+  assert.deepEqual(h.tags, ['2.0.0', '1.0.0']);
+  await h.load(() => Promise.resolve({ tag: '1.0.0', update: { tag: '2.0.0' } }), () => Promise.reject(new Error('busy')));
+  assert.deepEqual([h.asked, h.state.error], [['2.0.0', '2.0.0'], '']);
+});

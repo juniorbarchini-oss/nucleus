@@ -129,7 +129,7 @@ test('any digest the image is known by counts as installed', async (t) => {
   assert.equal((await look())['one/app'].update, null);
 });
 
-test('a registry that refuses is not asked again for 6 hours, and its words are not shown', async (t) => {
+test('a registry that refuses is not asked again for 12 hours, and its words are not shown', async (t) => {
   const { apps, versions, registry, asked, clock, look } = setup(t);
   registry.refuses = 'toomanyrequests: slow down';
   await look();
@@ -137,7 +137,7 @@ test('a registry that refuses is not asked again for 6 hours, and its words are 
   assert.match((await look())['one/app'].checkError, /^The registry is busy.*Nothing was changed/);
   assert.deepEqual(asked.filter((a) => a.startsWith('wait')).slice(0, 2).length, 2);
   assert.deepEqual(versions.due(apps.checkable()), []);
-  clock.now += 6 * 3600e3;
+  clock.now += 12 * 3600e3;
   assert.equal(versions.due(apps.checkable()).length, 3);
   registry.refuses = null;
   delete registry.digests['docker.io/a/app:latest'];

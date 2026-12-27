@@ -2,7 +2,7 @@
 import { Problem } from '../errors.js';
 import { goodId } from '../live.js';
 import { goodName } from './apps.js';
-import { withinMajor } from '../versions.js';
+import { isVersion, withinMajor } from '../versions.js';
 
 const TAG = /^\w[\w.-]{0,127}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -75,7 +75,8 @@ export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags,
   });
   route('GET', '/api/docker/:host/:name/tags', 'admin', async ({ params }) => {
     const { mine } = await followed(params);
-    return { tags: withinMajor(mine.tag, await tags(mine.image)) };
+    // A word such as latest has no others to choose from, so the registry is not asked.
+    return { tags: isVersion(mine.tag) ? withinMajor(mine.tag, await tags(mine.image)) : [mine.tag] };
   });
   route('GET', '/api/docker/:host/:name/review', 'admin', async ({ params, url }) => {
     const save = url.searchParams.get('save');
@@ -86,7 +87,9 @@ export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags,
     }
     const tag = good(TAG, url.searchParams.get('tag'), 'version');
     const { mine, seen } = await followed(params);
-    const { digest } = await probe(mine, tag);
+    // The last check already said which build it is. The registry is asked only about another version.
+    const known = versions.get(`${params.host}/${params.name}`, mine).update;
+    const digest = known?.tag === tag ? known.digest : (await probe(mine, tag)).digest;
     const answer = await engine.review(params.host, params.name, tag, digest);
     if (await withMe(seen)) answer.problems.push({ code: 'self', message: 'The console cannot update itself.' });
     versions.reviewed(`${params.host}/${params.name}`, mine, { tag, digest }, lasting(answer.problems));

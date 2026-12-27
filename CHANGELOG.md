@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Updating a Docker app installs the version that the last check found. The registry is no longer asked again just before, so a busy one does not stop you there.
+- New versions of the apps are looked for every 12 hours, instead of every 6, and whenever you ask.
+
 ## 1.0.1
 
 - When a registry is busy ("too many requests"), Nucleus waits a few seconds and asks again, twice. If it still cannot, it says so plainly, and that nothing was changed.

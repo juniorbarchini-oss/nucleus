@@ -32,16 +32,25 @@ export function requestOf({ review }, { id, back, name }) {
 
 export const NO_VERSIONS_MESSAGE = 'No versions were found for this app.';
 
-// Load the app and its versions before the first review; drop answers from an earlier turn.
+// Load the app before the first review; drop answers from an earlier turn. When the last check already
+// found a version, the review does not wait for the list of the others, nor fails with it.
 export async function loadInitial({ getApp, getTags, onTags, ask, dispatch, takeTurn, isCurrent, preferredTag }) {
   const mine = takeTurn();
   dispatch({ type: 'ask', turn: mine, target: null });
+  const listing = getTags().then((found) => found?.tags || []);
+  listing.catch(() => {}); // it matters only if there is nothing else to offer
   try {
-    const [app, found] = await Promise.all([getApp(), getTags()]);
+    const app = await getApp();
     if (!isCurrent(mine)) return undefined;
-    const list = found?.tags || [];
+    const ready = preferredTag || app?.update?.tag;
+    if (ready) {
+      listing.then(onTags, () => {});
+      return ask(ready);
+    }
+    const list = await listing;
+    if (!isCurrent(mine)) return undefined;
     onTags(list);
-    const chosen = preferredTag || app?.update?.tag || list[0] || app?.tag;
+    const chosen = list[0] || app?.tag;
     if (!chosen) {
       dispatch({ type: 'fail', turn: mine, error: NO_VERSIONS_MESSAGE });
       return undefined;

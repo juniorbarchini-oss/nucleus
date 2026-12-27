@@ -183,7 +183,7 @@ test('only what was not tried lately is due, failures included', async (t) => {
   const fresh = app(103, '1.0');
   const unlisted = { vmid: 104, image: null, tag: null, digest: null };
   await versions.check([works, fails]);
-  clock.now += 6 * HOUR - 1;
+  clock.now += 12 * HOUR - 1;
   assert.deepEqual(versions.due([works, fails, fresh, unlisted]), [fresh]);
   clock.now += 1;
   assert.deepEqual(versions.due([works, fails]), [works, fails]);

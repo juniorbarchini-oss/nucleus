@@ -1,7 +1,7 @@
 name: nucleus
 services:
   nucleus:
-    image: ghcr.io/juniorbarchini-oss/nucleus:1.0.1
+    image: ghcr.io/juniorbarchini-oss/nucleus:1.0.2
     container_name: nucleus
     restart: unless-stopped
     ports:
