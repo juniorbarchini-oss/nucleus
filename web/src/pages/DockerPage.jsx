@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { DASH, dockerImageLabel, fmtBytes, fmtClock, fmtCpu, fmtOpKind, fmtOpStep, fmtTime, fmtUptime, isNum, liveDocker, newVersion, orDash, shortDigest } from '../lib/format.js';
-import { byHand, canUpdate } from '../lib/hosts.js';
+import { byHand, canCheckUpdates, canUpdate, checkOneResult } from '../lib/hosts.js';
 import { canSelfUpdate } from '../lib/version.js';
 import { buildServerEntries, resolveAppColor, serverBasePath } from '../lib/servers.js';
 import { dockerContainerStorageBreakdown, fmtMeasuredBytes } from '../lib/storage.js';
@@ -114,21 +114,45 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
   const [tab, setTab] = useState('overview');
   const [asking, setAsking] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkNotice, setCheckNotice] = useState(null);
 
   const turn = useRef(0);
+  const checkTurn = useRef(0);
   const load = useCallback(async () => {
     const mine = ++turn.current; // only the last one asked for counts, also when it fails
     try {
       const found = await api.get(path);
-      if (mine !== turn.current) return;
+      if (mine !== turn.current) return null;
       setDetail(found);
       setError('');
+      return found;
     } catch (err) {
-      if (mine !== turn.current) return;
+      if (mine !== turn.current) return null;
       setError(err.message);
       if (err.status === 404) setDetail(null);
+      return null;
     }
   }, [path]);
+
+  const checkUpdates = async () => {
+    const mine = ++checkTurn.current;
+    setChecking(true);
+    setCheckNotice(null);
+    try {
+      const res = await api.post('/api/versions/check', { host, name });
+      const fresh = await load();
+      await onRefreshOverview?.();
+      if (mine !== checkTurn.current) return;
+      const outcome = checkOneResult(res, fresh);
+      if (outcome.kind === 'error') setCheckNotice({ tone: 'bad', text: outcome.message });
+      else if (outcome.kind === 'up-to-date') setCheckNotice({ tone: 'good', text: outcome.message });
+    } catch (err) {
+      if (mine === checkTurn.current) setCheckNotice({ tone: 'bad', text: err.message });
+    } finally {
+      if (mine === checkTurn.current) setChecking(false);
+    }
+  };
 
   const row = overview?.docker?.find((a) => a.host === host && a.name === name);
   // Again when its state changes, and now and then for the time it has been up.
@@ -201,6 +225,11 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
         </div>
         {isAdmin && (!app.self || selfCanUpdate) && (
           <div className="page-actions">
+            {canCheckUpdates(app) && (
+              <button type="button" className="btn" disabled={checking || busy || working} onClick={checkUpdates}>
+                {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check for updates</>}
+              </button>
+            )}
             {canUpdate(app) && <button type="button" className="btn primary" disabled={busy || working} onClick={() => navigate(`/docker/${host}/${name}/review`)}>Update</button>}
             {!app.self && (app.status === 'stopped' ? (
               <button type="button" className={`btn ${canUpdate(app) ? '' : 'primary'}`} disabled={busy || working} onClick={() => power('start')}>{busy ? <><Spinner size={14} /> Starting…</> : 'Start'}</button>
@@ -220,10 +249,15 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
           An operation is running on this app.
         </Banner>
       )}
+      {checkNotice && (
+        <Banner tone={checkNotice.tone} title={checkNotice.tone === 'bad' ? 'Could not look for a new version' : checkNotice.text}>
+          {checkNotice.tone === 'bad' ? checkNotice.text : null}
+        </Banner>
+      )}
       {app.update && !working && (!app.self || selfCanUpdate) && (hand
         ? <Banner tone="info" title={`${newVersion(app)}, to be updated by hand`} action={isAdmin && <button type="button" className="btn sm" onClick={() => navigate(`/docker/${host}/${name}/review`)}>See why</button>}>{hand.join(' ')}</Banner>
         : <Banner tone="info" title={newVersion(app)} />)}
-      {app.checkError && <Banner tone="warn" title="Could not look for a new version">{app.checkError}</Banner>}
+      {app.checkError && checkNotice?.tone !== 'bad' && <Banner tone="warn" title="Could not look for a new version">{app.checkError}</Banner>}
       {app.self && (
         <Banner tone="info" title="This is the console itself">
           {selfCanUpdate

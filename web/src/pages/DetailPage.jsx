@@ -4,6 +4,7 @@ import {
   DASH, appImageLabel, buildVariableChanges, fmtBytes, fmtBytesPair, fmtChartLabel, fmtCpu, fmtHealth, fmtRate, fmtTime, fmtUptime, isImageVar, isManageOnly, isNum, mergeAppWithOverview, orDash, pctOf, pctTone, shortDigest,
 } from '../lib/format.js';
 import { APP_NAME } from '../lib/brand.js';
+import { canCheckUpdates, checkOneResult } from '../lib/hosts.js';
 import { buildServerEntries, resolveAppColor, serverBasePath } from '../lib/servers.js';
 import { diskLabel, fmtMeasuredBytes, ociStorageBreakdown } from '../lib/storage.js';
 import { AreaChart } from '../components/Charts.jsx';
@@ -60,7 +61,10 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
   const historyReqRef = useRef(0);
   const varsReqRef = useRef(0);
   const backupsReqRef = useRef(0);
+  const checkReqRef = useRef(0);
   const [loadStatus, setLoadStatus] = useState(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [checkNotice, setCheckNotice] = useState(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -70,6 +74,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
       historyReqRef.current += 1;
       varsReqRef.current += 1;
       backupsReqRef.current += 1;
+      checkReqRef.current += 1;
     };
   }, []);
 
@@ -84,19 +89,46 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     };
     try {
       const data = await api.get(`/api/apps/${vmid}`);
-      if (reqId !== appReqRef.current) return;
+      if (reqId !== appReqRef.current) return null;
       setDetailApp(data);
       setDetailMeta(baseline);
+      return data;
     } catch (err) {
-      if (reqId !== appReqRef.current) return;
+      if (reqId !== appReqRef.current) return null;
       setDetailApp(null);
       setDetailMeta(null);
       setLoadStatus(err.status ?? null);
       setError(err.message);
+      return null;
     } finally {
       if (reqId === appReqRef.current) setLoading(false);
     }
   }, [vmid]);
+
+  const checkUpdates = async () => {
+    if (hostDown) return;
+    const reqVmid = vmid;
+    const reqId = ++checkReqRef.current;
+    setCheckingUpdates(true);
+    setCheckNotice(null);
+    try {
+      const res = await api.post('/api/versions/check', { vmid: reqVmid });
+      const fresh = await loadApp();
+      await onRefreshOverview?.();
+      if (!mountedRef.current || currentVmidRef.current !== reqVmid || reqId !== checkReqRef.current) return;
+      const outcome = checkOneResult(res, fresh);
+      if (outcome.kind === 'error') setCheckNotice({ tone: 'bad', text: outcome.message });
+      else if (outcome.kind === 'up-to-date') setCheckNotice({ tone: 'good', text: outcome.message });
+    } catch (err) {
+      if (mountedRef.current && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
+        setCheckNotice({ tone: 'bad', text: err.message });
+      }
+    } finally {
+      if (mountedRef.current && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
+        setCheckingUpdates(false);
+      }
+    }
+  };
 
   const loadHistory = useCallback(async (r) => {
     const reqId = ++historyReqRef.current;
@@ -156,6 +188,9 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     setDeleteError('');
     setDeleting(false);
     setPowerBusy(false);
+    setCheckingUpdates(false);
+    setCheckNotice(null);
+    checkReqRef.current += 1;
     setTab('overview');
     deleteInFlightRef.current = null;
   }, [vmid]);
@@ -447,9 +482,14 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
               {liveOp.outcome ? `Operation: ${liveOp.outcome}` : `Live: ${liveOp.step}`}
             </button>
           )}
-          {isAdmin && app.listed && !manageOnly && app.allowed && !busyOp && (
+          {isAdmin && canCheckUpdates(app) && !busyOp && (
+            <button type="button" className="btn" disabled={checkingUpdates || hostDown} title={hostReason || undefined} onClick={checkUpdates}>
+              {checkingUpdates ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check for updates</>}
+            </button>
+          )}
+          {isAdmin && app.listed && !manageOnly && app.allowed && !busyOp && app.update && (
             <button type="button" className="btn primary" disabled={hostDown} title={hostReason || undefined} onClick={() => navigate(`/apps/${app.vmid}/review`)}>
-              {app.update ? `Update to ${app.update.tag}` : 'Check update'}
+              {`Update to ${app.update.tag}`}
             </button>
           )}
           {isAdmin && app.listed && (
@@ -478,6 +518,18 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
             hostErr && `Host helper: ${hostErr}. Power, terminal, updates, variables, rollbacks, and delete are disabled until it answers.`,
           ].filter(Boolean).join(' · ')}
         </Banner>
+      )}
+
+      {checkNotice && (
+        <Banner tone={checkNotice.tone} title={checkNotice.tone === 'bad' ? 'Could not look for a new version' : checkNotice.text}>
+          {checkNotice.tone === 'bad' ? checkNotice.text : null}
+        </Banner>
+      )}
+      {app.update && !busyOp && (
+        <Banner tone="info" title={`${app.update.tag} available`} />
+      )}
+      {app.checkError && checkNotice?.tone !== 'bad' && (
+        <Banner tone="warn" title="Could not look for a new version">{app.checkError}</Banner>
       )}
 
       {!isAdmin && (

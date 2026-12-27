@@ -11,6 +11,22 @@ export const canUpdate = (app) => Boolean(app.update) && !app.operation && (app.
   : Boolean(app.listed && app.allowed) && !isManageOnly(app));
 export const byHand = (app) => (app.kind === 'docker' && app.update?.blocked?.length ? app.update.blocked.map((b) => b.message) : null);
 
+// Whether this container has a registry tag worth checking for a newer version.
+export const canCheckUpdates = (app) => {
+  if (!app || !app.image || !app.tag || String(app.image).includes('@')) return false;
+  if (app.kind === 'docker') return !app.built && !String(app.image).startsWith('localhost/');
+  return Boolean(app.listed) && !isManageOnly(app);
+};
+
+// Interpret POST /api/versions/check response for a single container after re-reading it.
+export function checkOneResult(res, app) {
+  const entry = Array.isArray(res?.checked) ? res.checked[0] : null;
+  if (entry?.error) return { kind: 'error', message: entry.error };
+  if (app?.checkError) return { kind: 'error', message: app.checkError };
+  if (app?.update) return { kind: 'found', message: null };
+  return { kind: 'up-to-date', message: 'Up to date.' };
+}
+
 function ociRow(app) {
   const off = app.status !== 'running';
   return {

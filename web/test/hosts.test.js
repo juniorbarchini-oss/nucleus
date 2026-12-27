@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byHand, canUpdate, entriesOf, filterCards, hostCards, totalsOf } from '../src/lib/hosts.js';
+import { byHand, canCheckUpdates, canUpdate, checkOneResult, entriesOf, filterCards, hostCards, totalsOf } from '../src/lib/hosts.js';
 
 const docker = (host, name, more = {}) => ({ kind: 'docker', host, name, project: null, status: 'running', health: null, image: 'docker.io/library/redis', tag: '7', ports: [], memory: { used: 10, total: 100 }, cpu: 0.01, self: false, update: null, operation: null, ...more });
 const oci = (vmid, name, more = {}) => ({ vmid, name, status: 'running', listed: true, allowed: true, image: 'docker.io/a/b', tag: '1', memory: { used: 5, total: 50 }, cpu: 0.02, disks: [], update: null, operation: null, ...more });
@@ -63,4 +63,31 @@ test('the filter hides rows, not what the card says of the machine', () => {
   assert.deepEqual(filterCards(cards, { kind: 'oci' }).map((c) => c.name), ['pve1']);
   assert.equal(filterCards(cards, { query: 'docker.io/library/redis' })[0].name, 'media');
   assert.equal(filterCards(cards).length, 3);
+});
+
+test('canCheckUpdates hides built, localhost, digest-pinned, and manage-only containers', () => {
+  assert.equal(canCheckUpdates(docker('media', 'radarr', { image: 'lscr.io/linuxserver/radarr', tag: '5.21.1', digest: 'sha256:abc' })), true);
+  assert.equal(canCheckUpdates(docker('media', 'local', { built: true })), false);
+  assert.equal(canCheckUpdates(docker('edge', 'self', { image: 'localhost/oci-console', tag: 'local' })), false);
+  assert.equal(canCheckUpdates(docker('edge', 'pinned', { image: 'docker.io/library/nginx', tag: null, digest: 'sha256:abc' })), false);
+  assert.equal(canCheckUpdates(docker('edge', 'pinned2', { image: 'docker.io/library/nginx@sha256:abc', tag: '1' })), false);
+  assert.equal(canCheckUpdates(oci(202, 'vaultwarden')), true);
+  assert.equal(canCheckUpdates(oci(202, 'manage', { image: null, tag: null })), false);
+  assert.equal(canCheckUpdates(oci(202, 'unlisted', { listed: false })), false);
+  assert.equal(canCheckUpdates(oci(202, 'pinned', { tag: null, digest: 'sha256:abc' })), false);
+});
+
+test('checkOneResult reports error verbatim, update found, or up to date', () => {
+  assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: 'Registry refused (429).' }] }, { update: null }), {
+    kind: 'error', message: 'Registry refused (429).',
+  });
+  assert.deepEqual(checkOneResult({ checked: [{ vmid: 202, error: null }] }, { update: null, checkError: 'Timeout' }), {
+    kind: 'error', message: 'Timeout',
+  });
+  assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: null }] }, { update: { tag: '5.22.0' } }), {
+    kind: 'found', message: null,
+  });
+  assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: null }] }, { update: null }), {
+    kind: 'up-to-date', message: 'Up to date.',
+  });
 });

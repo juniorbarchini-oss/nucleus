@@ -2,6 +2,7 @@
 
 ## 1.0.2
 
+- **Check for updates** on the page of each app looks for a new version of that one only.
 - Updating a Docker app installs the version that the last check found. The registry is no longer asked again just before, so a busy one does not stop you there.
 - New versions of the apps are looked for every 12 hours, instead of every 6, and whenever you ask.
 
