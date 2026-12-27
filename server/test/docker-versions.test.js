@@ -147,7 +147,7 @@ test('a registry that refuses is not asked again for 6 hours, and its words are 
 
 test('a registry that is busy for a moment is asked again, without a person', async (t) => {
   const { apps, versions, registry, asked, look } = setup(t);
-  Object.assign(registry, { refuses: 'toomanyrequests: slow down', back: true });
+  Object.assign(registry, { refuses: 'unexpected status: 429', back: true });
   await look();
   await versions.check(apps.checkable());
   assert.deepEqual((await look())['one/app'].checkError, null);

@@ -4,7 +4,7 @@ import { Problem } from '../errors.js';
 
 const REFERENCE = /^[a-z0-9][a-zA-Z0-9._:/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const BUSY = /toomanyrequests|too many requests|rate limit/i;
+const BUSY = /toomanyrequests|too many requests|rate limit|\b429\b/i;
 const WAITS = [3000, 9000]; // a registry that is busy is often free again in seconds
 export const BUSY_WORDS = 'The registry is busy: it has too many requests now. Nothing was changed. Try again in a few minutes.';
 

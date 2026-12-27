@@ -102,7 +102,7 @@ Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the tex
 ```
 
 - `status`: `running`, `stopped`, `restarting` or `paused`. `health`: `healthy`, `unhealthy`, `starting`, or `null` when the image has no check. `cpu` is the share of the whole machine, known from the second reading.
-- `project` and `service` are `null` without Docker Compose. `self`: the console's own container; it is not switched from here. `built`: the image was made on that host, so there are no versions to look for.
+- `project` and `service` are `null` without Docker Compose. `self`: the console's own container; it is not switched from here. `built`: Docker says that the image was made on that host, so there are no versions to look for. Before Docker 29.2 it is always `false`.
 - `uptime` is `null` in the list. `update` is the newest version of the same kind and major version, or the same tag when it was built again. A local image, or one held to a digest, is never looked up.
 - In this list `update` also has `blocked: [{code, message}]`: what stops it from being done here, as the review would say. An empty list means it can be done, and `null` that it could not be known.
 - `machine` is the host itself, renewed every 30 seconds, as it was at `machineAt`: `{os, uptime, cores, load, cpu, memory: {used, total}, storages: [{name, used, total}]}`. `storages` are its own disks by where they are mounted, not network folders. It is `null` until it is known, and when the host does not say it.

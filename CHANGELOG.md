@@ -3,7 +3,7 @@
 ## 1.0.1
 
 - When a registry is busy ("too many requests"), Nucleus waits a few seconds and asks again, twice. If it still cannot, it says so plainly, and that nothing was changed.
-- Images built on the host itself say "Built locally". Nucleus no longer looks for new versions of them, nor shows an error.
+- Images built on the host itself say "Built locally". Nucleus no longer looks for new versions of them, nor shows an error. It needs Docker 29.2 or later on that host, which is what tells where an image came from.
 
 ## 1.0.0
 
