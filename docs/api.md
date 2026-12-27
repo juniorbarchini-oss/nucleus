@@ -98,11 +98,11 @@ Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the tex
 {"kind": "docker", "host": "services", "name": "portainer", "project": "tools", "service": "portainer",
  "status": "running", "health": "healthy", "image": "docker.io/portainer/portainer-ce", "tag": "2.40.0", "digest": "sha256:…",
  "ports": [{"public": 9443, "private": 9443}], "memory": {"used": 41943040, "total": 8589934592}, "cpu": 0.01,
- "uptime": null, "self": false, "update": null, "checkedAt": null, "checkError": null, "operation": null}
+ "uptime": null, "self": false, "built": false, "update": null, "checkedAt": null, "checkError": null, "operation": null}
 ```
 
 - `status`: `running`, `stopped`, `restarting` or `paused`. `health`: `healthy`, `unhealthy`, `starting`, or `null` when the image has no check. `cpu` is the share of the whole machine, known from the second reading.
-- `project` and `service` are `null` without Docker Compose. `self`: the console's own container; it is not switched from here.
+- `project` and `service` are `null` without Docker Compose. `self`: the console's own container; it is not switched from here. `built`: the image was made on that host, so there are no versions to look for.
 - `uptime` is `null` in the list. `update` is the newest version of the same kind and major version, or the same tag when it was built again. A local image, or one held to a digest, is never looked up.
 - In this list `update` also has `blocked: [{code, message}]`: what stops it from being done here, as the review would say. An empty list means it can be done, and `null` that it could not be known.
 - `machine` is the host itself, renewed every 30 seconds, as it was at `machineAt`: `{os, uptime, cores, load, cpu, memory: {used, total}, storages: [{name, used, total}]}`. `storages` are its own disks by where they are mounted, not network folders. It is `null` until it is known, and when the host does not say it.

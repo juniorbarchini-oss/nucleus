@@ -89,7 +89,7 @@ const UNKNOWN = { get: () => ({ update: null, checkedAt: null, checkError: null 
 export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, patience = PATIENCE, me = os.hostname(), operation = () => null, onSeen = () => {}, onLost = () => {} }) {
   const kept = new Map(); // host -> what is known of it
   const of = (host) => {
-    if (!kept.has(host)) kept.set(host, { list: null, at: null, stale: false, error: null, reading: null, figures: new Map(), measured: null, measuring: false, machine: null, looking: false, digests: new Map() });
+    if (!kept.has(host)) kept.set(host, { list: null, at: null, stale: false, error: null, reading: null, figures: new Map(), measured: null, measuring: false, machine: null, looking: false, digests: new Map(), built: new Set() });
     return kept.get(host);
   };
   const isMe = (id) => /^[0-9a-f]{12}$/.test(me) && String(id).startsWith(me);
@@ -99,6 +99,8 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
       if (state.digests.has(ImageID)) continue;
       const image = await link.api('GET', `/images/${encodeURIComponent(ImageID)}/json`).catch((e) => { if (e.status === 503) throw e; return {}; });
       state.digests.set(ImageID, (image.RepoDigests ?? []).map(String));
+      // Docker says where an image came from. What was built here is in no registry, though it may have a digest.
+      if (image.Identity?.Build?.length && !image.Identity.Pull?.length) state.built.add(ImageID);
     }
   }
 
@@ -176,11 +178,12 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
     const installed = { image, tag, digest: digest ?? digestsOf(state, c, image)[0] ?? null };
     const figures = state.figures.get(c.Id);
     const name = nameOf(c);
+    const built = state.built.has(c.ImageID);
     return {
       kind: 'docker', host, name, project: c.Labels?.[`${COMPOSE}project`] ?? null, service: c.Labels?.[`${COMPOSE}service`] ?? null,
       status: status(c.State), health: health(c.Status), ...installed, ports: ports(c.Ports),
-      memory: { used: figures?.used ?? null, total: figures?.total ?? null }, cpu: figures?.cpu ?? null, uptime: null, self: isMe(c.Id),
-      ...versions.get(`${host}/${name}`, installed), operation: operation(host, name),
+      memory: { used: figures?.used ?? null, total: figures?.total ?? null }, cpu: figures?.cpu ?? null, uptime: null, self: isMe(c.Id), built,
+      ...(built ? UNKNOWN : versions).get(`${host}/${name}`, installed), operation: operation(host, name),
     };
   }
 
@@ -210,7 +213,7 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
       const { image, tag, digest } = fullImage(c.Image);
       const digests = digestsOf(state, c, image);
       // Docker may give a digest to what was built on the host too. localhost is no registry.
-      return tag && !digest && digests.length && !image.startsWith('localhost/') ? [{ host, name: nameOf(c), image, tag, digest: digests[0], digests }] : [];
+      return tag && !digest && digests.length && !image.startsWith('localhost/') && !state.built.has(c.ImageID) ? [{ host, name: nameOf(c), image, tag, digest: digests[0], digests }] : [];
     })),
     state: (host) => ({ connected: kept.has(host) && of(host).at !== null && !of(host).error, error: kept.get(host)?.error ?? null }),
     async one(host, name) {

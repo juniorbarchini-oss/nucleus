@@ -9,7 +9,7 @@ test('a refusal of the registry is told in plain words', () => {
   for (const [end, words] of [
     ['fetching tags list: requested access to the resource is denied', /does not give a\/b\. It is private, or it was built/],
     ['Requesting bearer token: invalid status code from registry 403 (Forbidden)', /It is private/],
-    ['fetching tags list: toomanyrequests: You have reached your unauthenticated pull rate limit', /too many requests/],
+    ['fetching tags list: toomanyrequests: You have reached your unauthenticated pull rate limit', /registry is busy/],
     ['fetching tags list: name unknown: repository name not known to registry', /does not have a\/b/],
     ['pinging container registry r: Get "https://user:key@r/v2/": dial tcp: lookup r: no such host', /did not answer/],
     ['pinging container registry localhost: dial tcp 127.0.0.1:443: connect: connection refused', /did not answer/],

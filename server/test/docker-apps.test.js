@@ -85,7 +85,7 @@ test('one picture of every container, running or not', async () => {
   const { docker, sources } = await apps.overview();
   assert.deepEqual(docker[1], {
     kind: 'docker', host: 'services', name: 'pihole', project: 'dns', service: 'pihole', status: 'running', health: 'healthy', image: 'docker.io/pihole/pihole', tag: '2026.12.0', digest: DIGEST,
-    ports: [{ public: 80, private: 80 }], memory: { used: 700, total: 5000 }, cpu: 0.1, uptime: null, self: false, update: null, checkedAt: null, checkError: null, operation: null,
+    ports: [{ public: 80, private: 80 }], memory: { used: 700, total: 5000 }, cpu: 0.1, uptime: null, self: false, built: false, update: null, checkedAt: null, checkError: null, operation: null,
   });
   assert.deepEqual([docker[0].name, docker[0].status, docker[0].project, docker[0].digest, docker[0].memory.used, docker[0].health], ['old', 'stopped', null, null, null, null]);
   assert.deepEqual(sources, { services: { asOf: new Date(clock.now).toISOString(), error: null, late: false, machine: null, machineAt: null } });

@@ -41,7 +41,7 @@ function setup(t) {
   const link = (host) => ({ api: async (_method, path) => {
     if (path === '/containers/json') return lists[host];
     const image = /^\/images\/sha256%3A(\d+)\/json$/.exec(path);
-    if (image) return { RepoDigests: images[image[1]] };
+    if (image) return { RepoDigests: images[image[1]], ...(image[1] === id(6) ? { Identity: { Build: [{ Ref: 'x' }] } } : { Identity: { Pull: [{ Repository: 'x' }] } }) };
     const ref = /^\/distribution\/(.+)\/json$/.exec(path)?.[1];
     if (!ref) throw Object.assign(new Problem(404, 'no'), { said: '' });
     asked.push(`${host} ${ref}`);
@@ -53,11 +53,11 @@ function setup(t) {
   const versions = makeVersions({
     ask: async (verb, [image]) => { asked.push(`${verb} ${image}`); return { tags: registry.tags[image] }; },
     store: makeStore(folder(t)), now: () => clock.now, file: 'docker-versions', key: (a) => `${a.host}/${a.name}`, name: ({ host, name }) => ({ host, name }),
-    pick: newerMinor, rebuilt: true, probe: makeProbe(hosts),
+    pick: newerMinor, rebuilt: true, probe: makeProbe(hosts, { sleep: async (ms) => { asked.push(`wait ${ms}`); if (registry.back) registry.refuses = null; } }),
   });
   const apps = makeDockerApps({ hosts, versions, now: () => clock.now });
   const look = async () => { clock.now += 5000; return Object.fromEntries((await apps.overview()).docker.map((a) => [`${a.host}/${a.name}`, a])); };
-  return { apps, versions, registry, asked, clock, look };
+  return { apps, versions, registry, asked, clock, lists, images, look };
 }
 
 test('each container keeps its own answer', async (t) => {
@@ -130,11 +130,12 @@ test('any digest the image is known by counts as installed', async (t) => {
 });
 
 test('a registry that refuses is not asked again for 6 hours, and its words are not shown', async (t) => {
-  const { apps, versions, registry, clock, look } = setup(t);
+  const { apps, versions, registry, asked, clock, look } = setup(t);
   registry.refuses = 'toomanyrequests: slow down';
   await look();
   await versions.check(apps.checkable());
-  assert.equal((await look())['one/app'].checkError, 'The registry says: too many requests.');
+  assert.match((await look())['one/app'].checkError, /^The registry is busy.*Nothing was changed/);
+  assert.deepEqual(asked.filter((a) => a.startsWith('wait')).slice(0, 2).length, 2);
   assert.deepEqual(versions.due(apps.checkable()), []);
   clock.now += 6 * 3600e3;
   assert.equal(versions.due(apps.checkable()).length, 3);
@@ -142,4 +143,25 @@ test('a registry that refuses is not asked again for 6 hours, and its words are 
   delete registry.digests['docker.io/a/app:latest'];
   await versions.check(apps.checkable());
   assert.equal((await look())['one/app'].checkError, 'The registry does not give docker.io/a/app:latest.');
+});
+
+test('a registry that is busy for a moment is asked again, without a person', async (t) => {
+  const { apps, versions, registry, asked, look } = setup(t);
+  Object.assign(registry, { refuses: 'toomanyrequests: slow down', back: true });
+  await look();
+  await versions.check(apps.checkable());
+  assert.deepEqual((await look())['one/app'].checkError, null);
+  assert.ok(asked.includes('wait 3000') && !asked.includes('wait 9000'));
+});
+
+test('an image that was built on the host has no versions to look for, though it has a digest', async (t) => {
+  const { apps, versions, asked, lists, images, look } = setup(t);
+  images[id(6)] = [`panel-web@${sha('6')}`];
+  lists.two.push({ ...lists.two[0], Id: id(6), ImageID: `sha256:${id(6)}`, Names: ['/panel'], Image: 'panel-web' });
+  const seen = await look();
+  assert.deepEqual([seen['two/panel'].built, seen['two/web'].built], [true, false]);
+  assert.ok(!apps.checkable().some((a) => a.name === 'panel'));
+  await versions.check(apps.checkable());
+  assert.ok(!asked.some((a) => a.includes('panel')));
+  assert.equal((await look())['two/panel'].checkError, null);
 });

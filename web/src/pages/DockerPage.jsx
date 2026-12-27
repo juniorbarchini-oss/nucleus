@@ -197,7 +197,7 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
         <div>
           <span className="eyebrow">Docker · {host}{app.project ? ` · ${app.project}` : ''}</span>
           <h1>{name}</h1>
-          <p className="lede mono small break-all">{dockerImageLabel(app)}</p>
+          <p className="lede mono small break-all">{dockerImageLabel(app)}{app.built && <> <span className="tag">Built locally</span></>}</p>
         </div>
         {isAdmin && (!app.self || selfCanUpdate) && (
           <div className="page-actions">

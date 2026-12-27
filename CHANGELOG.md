@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- When a registry is busy ("too many requests"), Nucleus waits a few seconds and asks again, twice. If it still cannot, it says so plainly, and that nothing was changed.
+- Images built on the host itself say "Built locally". Nucleus no longer looks for new versions of them, nor shows an error.
+
 ## 1.0.0
 
 The first release.

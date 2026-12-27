@@ -3,7 +3,7 @@
 import { Problem } from './errors.js';
 
 const REASONS = [
-  [/toomanyrequests|too many requests|rate limit|\b429\b/i, () => 'The registry says: too many requests. Try again later.'],
+  [/toomanyrequests|too many requests|rate limit|\b429\b/i, () => 'The registry is busy: it has too many requests now. Nothing was changed. Try again in a few minutes.'],
   [/denied|unauthorized|authentication required|\b40[13]\b/i, (image) => `The registry does not give ${image}. It is private, or it was built on your own machine and is in no registry.`],
   [/manifest unknown|name unknown|not found|\b404\b/i, (image) => `The registry does not have ${image}.`],
   [/no such host|connection refused|no route|unreachable|timeout|timed out|did not finish|deadline|\bEOF\b/i, (image) => `The registry of ${image} did not answer. Try again later.`],
