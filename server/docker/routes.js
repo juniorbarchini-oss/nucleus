@@ -7,6 +7,7 @@ import { isVersion, withinMajor } from '../versions.js';
 const TAG = /^\w[\w.-]{0,127}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const REVISION = /^[0-9a-f]{64}$/;
+const RECENT = 24 * 3600e3; // two checks
 
 function good(rule, value, what) {
   if (typeof value !== 'string' || !rule.test(value)) throw new Problem(400, `The ${what} is not valid.`);
@@ -22,7 +23,7 @@ function accepted(accept) {
 // What stops an update for more than a moment.
 export const lasting = (problems) => problems.filter((p) => p.code !== 'busy');
 
-export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags, probe, own = null }) {
+export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags, probe, own = null, now = Date.now }) {
   const withState = (host) => ({ ...host, ...apps.state(host.name) });
   // Only what comes from a registry and is not held to one digest has versions.
   async function followed({ host, name }) {
@@ -87,9 +88,10 @@ export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags,
     }
     const tag = good(TAG, url.searchParams.get('tag'), 'version');
     const { mine, seen } = await followed(params);
-    // The last check already said which build it is. The registry is asked only about another version.
-    const known = versions.get(`${params.host}/${params.name}`, mine).update;
-    const digest = known?.tag === tag ? known.digest : (await probe(mine, tag)).digest;
+    // The last check already said which build it is. The registry is asked about another version, or when
+    // no check has ended well for a day: an old build may be gone.
+    const { update: found, checkedAt } = versions.get(`${params.host}/${params.name}`, mine);
+    const digest = found?.tag === tag && now() - Date.parse(checkedAt) < RECENT ? found.digest : (await probe(mine, tag)).digest;
     const answer = await engine.review(params.host, params.name, tag, digest);
     if (await withMe(seen)) answer.problems.push({ code: 'self', message: 'The console cannot update itself.' });
     versions.reviewed(`${params.host}/${params.name}`, mine, { tag, digest }, lasting(answer.problems));

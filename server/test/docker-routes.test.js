@@ -34,9 +34,10 @@ test('an app that runs the same image as the console is not updated from it, bec
 test('what the last check found is reviewed as it is, without asking the registry again', async () => {
   const mine = { host: 'media', name: 'radarr', image: 'lscr.io/a/radarr', tag: 'latest', digest: 'old', digests: ['old'] };
   const [asked, reviewed] = [[], []];
+  let time = Date.parse('2026-12-27T12:00:00.000Z');
   const routes = new Map();
   dockerRoutes((method, path, role, run) => routes.set(`${method} ${path}`, run), {
-    hosts: {}, show: () => {}, versions: { reviewed: () => {}, get: () => ({ update: { tag: 'latest', digest: 'found' } }) },
+    hosts: {}, show: () => {}, versions: { reviewed: () => {}, get: () => ({ update: { tag: 'latest', digest: 'found' }, checkedAt: '2026-12-27T00:00:00.000Z' }) }, now: () => time,
     tags: async () => { asked.push('tags'); return []; }, probe: async (app, tag) => { asked.push(tag); return { digest: 'asked' }; },
     apps: { one: async () => mine, overview: async () => ({ docker: [mine] }), checkable: () => [mine], changed: () => {} },
     engine: { review: async (host, name, tag, digest) => { reviewed.push([tag, digest]); return { problems: [] }; } },
@@ -48,4 +49,7 @@ test('what the last check found is reviewed as it is, without asking the registr
   assert.deepEqual(asked, []);
   await review('develop');
   assert.deepEqual([asked, reviewed], [['develop'], [['latest', 'found'], ['develop', 'asked']]]);
+  time += 13 * 3600e3; // no check ended well for a day
+  await review('latest');
+  assert.deepEqual(reviewed.at(-1), ['latest', 'asked']);
 });
