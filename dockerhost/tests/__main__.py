@@ -1,4 +1,4 @@
-"""Run every test, several at a time: python3 -m tests [name part ...]"""
+"""Run every test, several at a time: python3 -m tests [name part ...] [-name part to leave out ...]"""
 import concurrent.futures
 import multiprocessing
 import os
@@ -33,7 +33,9 @@ if __name__ == "__main__":
     found = list(names(loader.discover(str(here), top_level_dir=str(here.parent))))
     if loader.errors:
         sys.exit("\n".join(loader.errors))
-    chosen = [n for n in found if not sys.argv[1:] or any(part in n for part in sys.argv[1:])]
+    without = [a[1:] for a in sys.argv[1:] if a.startswith("-")]
+    only = [a for a in sys.argv[1:] if not a.startswith("-")]
+    chosen = [n for n in found if (not only or any(part in n for part in only)) and not any(part in n for part in without)]
     started, failed = time.monotonic(), 0
     workers = min(8, os.cpu_count() or 1)
     with concurrent.futures.ProcessPoolExecutor(workers, multiprocessing.get_context("fork")) as pool:

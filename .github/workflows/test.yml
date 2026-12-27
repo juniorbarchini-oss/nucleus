@@ -38,10 +38,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
-      matrix: {folder: [host, dockerhost]}
+      matrix:
+        include:
+          - {folder: host}
+          # The cuts at every step take long, so they go apart. The last line has all that the others do not.
+          - {folder: dockerhost, tests: test_cuts.Pair}
+          - {folder: dockerhost, tests: test_cuts.Redis}
+          - {folder: dockerhost, tests: test_cuts.Based}
+          - {folder: dockerhost, tests: test_cuts.Followed}
+          - {folder: dockerhost, tests: "-test_cuts.Pair -test_cuts.Redis -test_cuts.Based -test_cuts.Followed"}
     container: python:3.13-trixie
     defaults: {run: {working-directory: "${{ matrix.folder }}"}}
     steps:
       - uses: actions/checkout@v4
       - run: apt-get update -q && apt-get install -y -q acl attr procps python3-yaml rsync tar util-linux
-      - run: /usr/bin/python3 -m tests
+      - run: /usr/bin/python3 -m tests ${{ matrix.tests }}

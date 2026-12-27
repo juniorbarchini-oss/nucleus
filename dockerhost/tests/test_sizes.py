@@ -191,7 +191,7 @@ class Weighing(unittest.TestCase):
         self.assertNotIn("sleep 31", subprocess.run(["ps", "ax"], capture_output=True, text=True).stdout)
 
     def test_docker_that_does_not_answer(self):
-        with self.assertRaises(Failed):
+        with unittest.mock.patch("oci_docker.host.DOCKER", str(self.root / "gone.sock")), self.assertRaises(Failed):
             Host().docker("/v1.44/system/df")
 
     def test_nothing_to_weigh(self):
