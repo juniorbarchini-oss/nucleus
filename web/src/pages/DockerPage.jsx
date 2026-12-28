@@ -180,6 +180,11 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
   const encHost = encodeURIComponent(host);
   const hostBasePath = serverEntry?.path || serverBasePath('docker', host);
   const project = detail?.project ?? row?.project ?? null;
+  const projectCount = useMemo(
+    () => (project ? (overview?.docker || []).filter((c) => c.host === host && c.project === project).length : 0),
+    [overview?.docker, host, project],
+  );
+  const hasMultiStack = Boolean(project && projectCount > 1);
   const ownColor = useMemo(
     () => resolveAppColor(serverEntry, { kind: 'docker', project, name }, 'var(--srv, var(--accent))'),
     [serverEntry, project, name],
@@ -192,7 +197,7 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
     { label: 'Servers', to: '/' },
     { label: host, to: hostBasePath },
     { label: 'Docker', to: `${hostBasePath}/apps` },
-    ...(project ? [{ label: project, to: `${hostBasePath}/stacks/${encodeURIComponent(project)}` }] : []),
+    ...(hasMultiStack ? [{ label: project, to: `${hostBasePath}/stacks/${encodeURIComponent(project)}` }] : []),
     { label: name },
   ];
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
@@ -227,7 +232,7 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
           <div className="page-actions">
             {canCheckUpdates(app) && (
               <button type="button" className="btn" disabled={checking || busy || working} onClick={checkUpdates}>
-                {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check for updates</>}
+                {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check this container</>}
               </button>
             )}
             {canUpdate(app) && <button type="button" className="btn primary" disabled={busy || working} onClick={() => navigate(`/docker/${host}/${name}/review`)}>Update</button>}
@@ -416,7 +421,7 @@ export function DockerPage({ host, name, overview, storage, user, navigate, onNo
               <div><dt>CPU</dt><dd className="mono small">{fmtCpu(app.cpu)}</dd></div>
               <div><dt>Version</dt><dd className="mono small">{orDash(app.tag)}</dd></div>
               <div><dt>Digest</dt><dd className="mono small" title={app.digest || undefined}>{app.digest ? shortDigest(app.digest) : DASH}</dd></div>
-              <div><dt>Compose project</dt><dd>{project ? <a href={`${hostBasePath}/stacks/${encodeURIComponent(project)}`} onClick={go(`${hostBasePath}/stacks/${encodeURIComponent(project)}`)} style={{ color: 'var(--srv, var(--accent))', fontWeight: 600, textDecoration: 'none' }}>{project}</a> : DASH}</dd></div>
+              <div><dt>Compose project</dt><dd>{hasMultiStack ? <a href={`${hostBasePath}/stacks/${encodeURIComponent(project)}`} onClick={go(`${hostBasePath}/stacks/${encodeURIComponent(project)}`)} style={{ color: 'var(--srv, var(--accent))', fontWeight: 600, textDecoration: 'none' }}>{project}</a> : orDash(project)}</dd></div>
               <div><dt>Compose service</dt><dd>{orDash(app.service)}</dd></div>
               <div><dt>Ports</dt><dd className="mono small">{app.ports?.length ? app.ports.map((p) => `${p.public} → ${p.private}`).join(', ') : DASH}</dd></div>
               <div><dt>Networks</dt><dd className="mono small">{detail.networks?.length ? detail.networks.map((n) => (n.ip ? `${n.name} (${n.ip})` : n.name)).join(', ') : DASH}</dd></div>

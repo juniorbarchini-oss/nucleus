@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3
+
+- The list of OCI containers opens again; it was a black page. A page that fails now says so and leaves the menu in place.
+- The button that looks for a new version says what it covers: **Check this container** on the page of one, **Check all** in Updates.
+- A stack with only one container opens that container directly.
+- A new container on a Docker host is measured soon after it appears, instead of up to 6 hours later.
+
 ## 1.0.2
 
 - **Check for updates** on the page of each app looks for a new version of that one only.

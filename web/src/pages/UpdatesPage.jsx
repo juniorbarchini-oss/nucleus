@@ -172,7 +172,7 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, navigate
         {isAdmin && (
           <div className="page-actions">
             <button type="button" className="btn" disabled={checking} onClick={checkVersions}>
-              {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check for updates</>}
+              {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check all</>}
             </button>
           </div>
         )}

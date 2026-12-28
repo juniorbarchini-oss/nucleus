@@ -8,6 +8,7 @@ import {
   RESTART_POLL_MS, RESTART_TIMEOUT_MS, decideRestartStep, isSelfUpdateTarget,
   readSelfRestart, restartTargetUrl, writeSelfRestart,
 } from './lib/version.js';
+import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { RestartScreen } from './components/RestartScreen.jsx';
 import { Shell } from './components/Shell.jsx';
 import { ToastList, Banner } from './components/Ui.jsx';
@@ -634,7 +635,9 @@ export function App() {
             Connect a Proxmox VE host to manage OCI containers, or add a Docker host in Settings.
           </Banner>
         )}
-        {body}
+        <ErrorBoundary resetKey={`${pathname}${search}`}>
+          {body}
+        </ErrorBoundary>
       </Shell>
       <ToastList toasts={toasts} />
     </>

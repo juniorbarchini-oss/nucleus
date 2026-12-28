@@ -195,7 +195,7 @@ After a cut the browser reconnects by itself and gets what it missed; it may get
 - A disk of Proxmox is one drive, or several that work together, and `names` are the storages on it. A disk of Docker is a file system, and `names` is where it is mounted.
 - Every byte is in one part only. `bytes` is `null` when it could not be measured, and `disk` when it is not on a disk of that list: a folder of the network (`network: true`, never read) or a disk that could not be told. Neither is in the sums; `unplaced` is what was measured without knowing its disk.
 - Docker says the size of its images its own way, a little different from the disk, so `apps` is never shown above `used`.
-- `at` is when it was measured: every 6 hours, and soon after an operation there. `null`: never yet, and then it starts by itself. With an `error` the last figures stay. While `measuring` is `true`, ask again every few seconds; a server with many files takes minutes.
+- `at` is when it was measured: every 6 hours, and soon after an operation there or when a new container appears. `null`: never yet, and then it starts by itself. With an `error` the last figures stay. While `measuring` is `true`, ask again every few seconds; a server with many files takes minutes.
 
 | `kind` of a part | In | What it is |
 |---|---|---|

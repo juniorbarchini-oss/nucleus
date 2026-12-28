@@ -484,7 +484,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
           )}
           {isAdmin && canCheckUpdates(app) && !busyOp && (
             <button type="button" className="btn" disabled={checkingUpdates || hostDown} title={hostReason || undefined} onClick={checkUpdates}>
-              {checkingUpdates ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check for updates</>}
+              {checkingUpdates ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check this container</>}
             </button>
           )}
           {isAdmin && app.listed && !manageOnly && app.allowed && !busyOp && app.update && (

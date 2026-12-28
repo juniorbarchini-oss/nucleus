@@ -136,7 +136,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                       <tr key={o.vmid} className={stopped ? 'stopped' : ''}>
                         <td>
                           <a className="row-link" href={to} onClick={go(to)}>
-                            <span className="sw" style={{ background: rowColors.get(`oci/${o.vmid}`) || 'var(--srv)' }} />
+                            <span className="sw" style={{ background: resolveAppColor(entry, { kind: 'oci', vmid: o.vmid }, 'var(--srv)') }} />
                             {o.name}
                           </a>
                           <span className="small muted mono" style={{ marginLeft: 8 }}>{o.vmid}</span>
@@ -184,9 +184,9 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                 <tbody>
                   {dockerGroups.map((grp) => {
                     const isStack = grp.isStack;
-                    const to = isStack
+                    const to = isStack && grp.containers.length > 1
                       ? `${basePath}/stacks/${encodeURIComponent(grp.project)}`
-                      : `/docker/${encodeURIComponent(entry.name)}/${encodeURIComponent(grp.name)}`;
+                      : `/docker/${encodeURIComponent(entry.name)}/${encodeURIComponent(grp.containers[0].name)}`;
 
                     const sizeInfo = isStack
                       ? stackStorageBreakdown(entry.storage, grp.project, entry.apps)

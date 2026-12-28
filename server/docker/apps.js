@@ -208,6 +208,8 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
     },
     // It was taken out: another with the same name begins from nothing.
     forget(host) { kept.delete(host); },
+    // As in the last list that was read, without asking again. null: not read yet.
+    names: (host) => kept.get(host)?.list?.map(nameOf) ?? null,
     // What has versions to look for: an image of a registry that is not held to one digest.
     checkable: () => [...kept].flatMap(([host, state]) => (state.error ? [] : state.list ?? []).flatMap((c) => {
       const { image, tag, digest } = fullImage(c.Image);

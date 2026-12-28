@@ -66,7 +66,9 @@ test('the full name of an image', () => {
 
 test('a container made after the last list is seen at once', async () => {
   const { apps, hosts } = memory({ services: answers() });
+  assert.equal(apps.names('services'), null);
   await apps.overview();
+  assert.deepEqual(apps.names('services'), ['pihole', 'old']);
   hosts.services['GET /containers/json'].push(listed(3, 'new'));
   hosts.services['GET /containers/new/json'] = inspected(3, 'new');
   assert.equal((await apps.one('services', 'new')).status, 'running');

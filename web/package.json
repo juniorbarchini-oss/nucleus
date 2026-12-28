@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:api": "node dev/fake-api.js",
     "build": "vite build",
+    "lint": "eslint .",
     "test": "node --test test/*.test.js",
     "preview": "vite preview"
   },
@@ -18,6 +19,10 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "vite": "^6.2.0"
   }
 }

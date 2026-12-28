@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { DASH, fmtBytes, fmtCpu, isNum } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { barSegmentSeparators, buildServerEntries, resolveAppColor, serverBasePath, stackItemColorMap } from '../lib/servers.js';
@@ -46,6 +46,16 @@ export function StackPage({ id, project, overview, overviewError, onRefreshOverv
 
   const fallbackLabel = id.replace(/^docker\//, '');
   const basePath = entry?.path || serverBasePath(id);
+  const singleMember = breakdown?.members.length === 1 ? breakdown.members[0] : null;
+  const singleTarget = singleMember && entry
+    ? `/docker/${encodeURIComponent(entry.name)}/${encodeURIComponent(singleMember.name)}`
+    : null;
+
+  useEffect(() => {
+    if (singleTarget) navigate(singleTarget, { replace: true });
+  }, [singleTarget, navigate]);
+
+  if (singleTarget) return null;
 
   if (!overview && overviewError) {
     return (

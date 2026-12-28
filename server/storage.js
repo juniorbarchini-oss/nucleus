@@ -4,6 +4,7 @@ import { Problem } from './errors.js';
 
 const EVERY = 6 * 3600000;
 const AGAIN = 3600000; // after one that failed
+const SOON = 300000; // a new container is not waited for, but where they come and go all the time it would never end
 const PATIENCE = 900000;
 const OLD = 'The program on the Proxmox server is older than the console. Install it again in Settings.';
 const NEEDS = 'This host needs Python 3 and its YAML module (python3-yaml) to measure the disks.';
@@ -35,7 +36,7 @@ export function leftovers({ images, volumes }) {
 const counts = (seen) => seen && { images: seen.images, volumes: seen.volumes, bytes: seen.bytes };
 
 // `proxmox()` is {name, place, busy, measure()} or null; `docker()` a list of {name, place, busy, measure()}.
-// `place` tells one machine from another with the same name.
+// `place` tells one machine from another with the same name. `names` are its containers now, when known.
 export function makeStorage({ store, proxmox, docker, now = Date.now }) {
   let kept = store.read('storage', {});
   let idle = store.read('unused', {}); // apart: it is also known from who looks, and one may fail without the other
@@ -51,6 +52,12 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
       .map((server) => ({ ...server, key: `${server.id} ${server.place}` }));
   };
   const last = (server) => (kept[server.id]?.place === server.place ? kept[server.id] : null);
+
+  // A container that was not there when the server was measured has no figures yet.
+  const news = (server) => {
+    const seen = last(server);
+    return Boolean(seen?.names && server.names?.some((n) => !seen.names.includes(n)) && now() - seen.at >= SOON);
+  };
 
   const loose = (server) => (idle[server.id]?.place === server.place ? idle[server.id] : null);
   // The look that began last is the one that counts, whichever ends first. One from before a change says nothing.
@@ -74,7 +81,7 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
       if (!here()) return;
       if (unused) publish(server, mine, began, unused);
       const stale = touched.get(server.key) > mine; // it changed meanwhile: this is shown, and measured again
-      const seen = { place: server.place, began, at: now(), ...(stale && { stale }), disks, parts };
+      const seen = { place: server.place, began, at: now(), ...(stale && { stale }), ...(server.names && { names: server.names }), disks, parts };
       const next = Object.fromEntries(servers().map((s) => [s.id, s.key === server.key ? seen : last(s)]).filter(([, value]) => value));
       store.write('storage', next);
       kept = next;
@@ -98,14 +105,14 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
     if (wrong && now() - wrong.at < AGAIN) return false;
     // Its disks were read, but not what is unused: that is worth another try before the rest is old.
     const half = server.kind === 'docker' && seen && !(loose(server)?.begun >= (seen.began ?? Infinity));
-    return !seen || seen.stale || now() - seen.at >= (half ? (seen.began ? AGAIN : 0) : EVERY);
+    return !seen || seen.stale || news(server) || now() - seen.at >= (half ? (seen.began ? AGAIN : 0) : EVERY);
   };
 
   return {
-    // What is known. A server that was never measured starts now.
+    // What is known. A server that was never measured, or has a new container, starts now.
     read() {
       const here = servers();
-      for (const server of here) if (!last(server) && !failed.has(server.key)) measure(server);
+      for (const server of here) if ((!last(server) || news(server)) && !failed.has(server.key)) measure(server);
       return { servers: here.map((server) => {
         const seen = last(server);
         return {

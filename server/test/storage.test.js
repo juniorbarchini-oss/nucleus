@@ -23,7 +23,7 @@ function world(more = {}) {
   w.make = () => makeStorage({
     store: { read: (name, none) => (saved[name] ? JSON.parse(saved[name]) : none), write: (name, value) => { if (w.full) throw new Error('ENOSPC'); saved[name] = JSON.stringify(value); } },
     proxmox: () => w.place && { name: 'pve1', place: w.place, busy: false, measure: measure('pve1') },
-    docker: () => Object.entries(w.hosts).map(([name, place]) => ({ name, place, busy: w.busy, measure: measure(name) })), now: () => w.time,
+    docker: () => Object.entries(w.hosts).map(([name, place]) => ({ name, place, names: w.names, busy: w.busy, measure: measure(name) })), now: () => w.time,
   });
   w.storage = w.make();
   return w;
@@ -68,6 +68,22 @@ test('it is measured again after six hours, or when something changed there, but
   w.time += 6 * 3600000;
   await w.storage.look();
   assert.equal(w.asked.length, 6);
+});
+
+test('a new container is measured without waiting for the next time, but not over and over', async () => {
+  const w = world({ names: ['jellyfin'] });
+  await w.storage.look();
+  w.names = ['jellyfin', 'vidfetch'];
+  assert.equal(by(w.storage.read(), 'docker/media').measuring, false, 'it was measured just now');
+  w.time += 5 * 60000;
+  assert.equal(by(w.storage.read(), 'docker/media').measuring, true);
+  await settle();
+  w.time += 5 * 60000;
+  w.names = ['vidfetch']; // one that went away is no news
+  await w.storage.look();
+  w.names = null; // the host does not answer after a restart
+  await w.make().look();
+  assert.deepEqual(w.asked.slice(2), ['media']);
 });
 
 test('one that fails says why, keeps its last figures and does not hide the other', async () => {

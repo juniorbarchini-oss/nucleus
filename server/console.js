@@ -78,7 +78,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       const link = connection.link();
       return link && { name: connection.name() ?? 'Proxmox', place: connection.server().hostKey, busy: live.busy(), measure: () => ofProxmox(link) };
     },
-    docker: () => dockerHosts.list().map(({ name, hostKey }) => ({ name, place: hostKey, busy: dockerEngine.busy(name), measure: () => ofDocker(dockerHosts.apart(name)) })),
+    docker: () => dockerHosts.list().map(({ name, hostKey }) => ({ name, place: hostKey, names: dockerApps.names(name), busy: dockerEngine.busy(name), measure: () => ofDocker(dockerHosts.apart(name)) })),
   });
   const usage = makeUsage({
     portainer: () => connection.portainer(),
