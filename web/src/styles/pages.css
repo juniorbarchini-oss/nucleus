@@ -104,8 +104,9 @@
   flex-wrap: wrap; margin-bottom: 24px;
 }
 .p3-brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); flex: none; }
-.p3-brand-text { display: flex; flex-direction: column; }
-.p3-brand-name { font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; }
+.p3-brand-text { display: flex; flex-direction: row; align-items: baseline; gap: 7px; }
+.p3-brand-name { font-family: var(--display); font-size: 24px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.05; }
+.p3-brand-ver { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; opacity: 0.85; }
 
 .lab-logo {
   width: 42px; height: 42px; border-radius: 12px; flex: none; padding: 3px;
@@ -120,9 +121,9 @@
 .lab-logo img { width: 100%; height: 100%; display: block; }
 .lab-logo.lg { width: 58px; height: 58px; border-radius: 16px; padding: 5px; }
 
-/* Watermark (raised visibility in dark mode, never behind tables/bars) */
+/* Watermark (visible on all pages behind content, never blocks clicks or causes scrollbars) */
 .lab-watermark {
-  position: fixed; right: 32px; bottom: 20px; width: 410px; max-width: 40vw;
+  position: fixed; right: 28px; bottom: 20px; width: 410px; max-width: 40vw; height: auto;
   z-index: 0; pointer-events: none; user-select: none;
   opacity: 0.068; transition: opacity 0.2s ease;
 }
@@ -452,6 +453,16 @@ table.data th.chk, table.data td.chk { width: 36px; padding-right: 10px; }
   .p3-portals, .disk-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+@media (max-width: 1360px) and (min-width: 861px) {
+  .p3-top { gap: 10px 12px; }
+  .p3-brand { gap: 10px; }
+  .p3-brand-name { font-size: 22px; }
+  .p3-nav { gap: 6px; }
+  .p3-nav-link { padding: 7px 11px; font-size: 13px; }
+  .version-notice { padding: 5px 10px; font-size: 11.5px; }
+  .p3-top-right { gap: 8px; }
+}
+
 @media (max-width: 860px) {
   .p3-top { gap: 10px 12px; }
   .p3-nav { order: 3; flex: 1 1 100%; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
@@ -465,7 +476,8 @@ table.data th.chk, table.data td.chk { width: 36px; padding-right: 10px; }
   .p3-nav { flex-wrap: wrap; overflow-x: visible; gap: 6px; }
   .p3-nav-link { padding: 6px 10px; font-size: 12.5px; gap: 5px; }
   .p3-nav-pill { padding: 1px 6px; font-size: 10.5px; }
-  .p3-brand-name { font-size: 17px; }
+  .p3-brand-name { font-size: 20px; }
+  .p3-brand-ver { display: none; }
   .lab-logo { width: 34px; height: 34px; border-radius: 10px; }
   .p3-band { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 16px 20px; }
   .p3-band-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }

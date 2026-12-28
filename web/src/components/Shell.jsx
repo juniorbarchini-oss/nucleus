@@ -27,8 +27,6 @@ export function ThemeToggle({ theme, onToggleTheme }) {
   );
 }
 
-const WATERMARK_PAGES = new Set(['home', 'server', 'settings']);
-
 export function Shell({ route, navigate, user, overview, storage, version, theme, onToggleTheme, onLogout, children }) {
   const isAdmin = user?.role === 'admin';
   const entries = buildServerEntries(overview);
@@ -37,6 +35,7 @@ export function Shell({ route, navigate, user, overview, storage, version, theme
   const allApps = [...(overview?.apps || []), ...(overview?.docker || [])];
   const activeOp = allApps.find((a) => a.operation && !a.operation.outcome)?.operation || null;
   const attentionCount = allApps.filter((a) => a.operation?.outcome === 'needs-attention' && !a.operation?.resolved).length;
+  const currentVersion = version?.current || null;
   const showVersionNotice = Boolean(isAdmin && version?.available && version?.latest);
 
   const navTo = (to) => (e) => {
@@ -51,17 +50,16 @@ export function Shell({ route, navigate, user, overview, storage, version, theme
     return route.page === key;
   };
 
-  const showWatermark = WATERMARK_PAGES.has(route.page);
-
   return (
     <div className="p3-shell">
-      {showWatermark && <BrandWatermark />}
+      <BrandWatermark />
       <div className="p3-wrap">
         <header className="p3-top">
           <a className="p3-brand" href="/" onClick={navTo('/')}>
             <BrandLogo />
             <span className="p3-brand-text">
               <span className="p3-brand-name">{APP_NAME}</span>
+              {currentVersion && <span className="p3-brand-ver">Ver. {currentVersion}</span>}
             </span>
           </a>
 
