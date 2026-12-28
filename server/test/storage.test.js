@@ -86,6 +86,20 @@ test('a new container is measured without waiting for the next time, but not ove
   assert.deepEqual(w.asked.slice(2), ['media']);
 });
 
+test('figures kept without the names of the containers are measured once more, and only once', async () => {
+  const w = world();
+  await w.storage.look(); // the list was not known yet, or an earlier version kept them
+  w.names = ['jellyfin'];
+  w.storage = w.make();
+  await w.storage.look();
+  assert.equal(w.asked.length, 2);
+  for (let i = 0; i < 2; i += 1) {
+    w.time += 5 * 60000;
+    await w.storage.look();
+  }
+  assert.deepEqual(w.asked.slice(2), ['media']);
+});
+
 test('one that fails says why, keeps its last figures and does not hide the other', async () => {
   const w = world();
   await w.storage.look();

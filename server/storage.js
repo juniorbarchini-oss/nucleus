@@ -56,7 +56,8 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
   // A container that was not there when the server was measured has no figures yet.
   const news = (server) => {
     const seen = last(server);
-    return Boolean(seen?.names && server.names?.some((n) => !seen.names.includes(n)) && now() - seen.at >= SOON);
+    // Without the names of that time nobody can tell, and one more measure settles it.
+    return Boolean(seen && server.names?.some((n) => !seen.names?.includes(n)) && now() - seen.at >= SOON);
   };
 
   const loose = (server) => (idle[server.id]?.place === server.place ? idle[server.id] : null);
