@@ -73,13 +73,13 @@ test('it is measured again after six hours, or when something changed there, but
 test('a new container is measured without waiting for the next time, but not over and over', async () => {
   const w = world({ names: ['jellyfin'] });
   await w.storage.look();
-  w.names = ['jellyfin', 'vidfetch'];
+  w.names = ['jellyfin', 'radarr'];
   assert.equal(by(w.storage.read(), 'docker/media').measuring, false, 'it was measured just now');
   w.time += 5 * 60000;
   assert.equal(by(w.storage.read(), 'docker/media').measuring, true);
   await settle();
   w.time += 5 * 60000;
-  w.names = ['vidfetch']; // one that went away is no news
+  w.names = ['radarr']; // one that went away is no news
   await w.storage.look();
   w.names = null; // the host does not answer after a restart
   await w.make().look();
