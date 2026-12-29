@@ -265,3 +265,18 @@ test('with the server off, its last picture comes back without waiting for it ea
   assert.ok(body.sources.proxmox.error && body.sources.host.error);
   assert.equal(body.apps.length, 1);
 });
+
+test('a server that answers slowly is not shown as disconnected', async (t) => {
+  const c = await withServer(t);
+  assert.equal((await c.api('GET', '/api/server')).body.connected, true);
+  const [answer] = c.pve.server.listeners('request');
+  c.pve.server.removeAllListeners('request');
+  let wait = 60000; // longer than the page waits
+  c.pve.server.on('request', (req, res) => { setTimeout(answer, wait, req, res).unref(); });
+  await new Promise((done) => setTimeout(done, 4100)); // until the last reading is no longer used
+  assert.equal((await c.api('GET', '/api/server')).body.connected, true);
+  wait = 0;
+  await c.pve.close();
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal((await c.api('GET', '/api/server')).body.connected, false);
+});
