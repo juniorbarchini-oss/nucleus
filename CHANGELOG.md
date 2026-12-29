@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- Importing an OCI container no longer needs you to know the name of its image. When the file that Proxmox downloaded is still on the server, Nucleus compares it with the container, checks it against the published version, and fills in the image and the version for you to confirm.
+- If it cannot be sure, it says so, and you can search for the image, type it, or import the container only to manage it.
+
 ## 1.0.3
 
 - The list of OCI containers opens again; it was a black page. A page that fails now says so and leaves the menu in place.
