@@ -41,17 +41,17 @@ class Registry:
     def __init__(self):
         self.deadline = time.monotonic() + REGISTRY
 
-    def _wait(self):
+    def wait(self):
         if (left := self.deadline - time.monotonic()) < 1:
             raise image.ImageError("The registry is taking too long. Try again later.")
         return min(QUERY, left)
 
     def tags(self, name):
-        return image.tags(name, self._wait())
+        return image.tags(name, self.wait())
 
     def look(self, name, tag):
-        digest = image.resolve(name, tag, self._wait())
-        return digest, image.pinned(name, digest, self._wait() / 2)  # it asks twice
+        digest = image.resolve(name, tag, self.wait())
+        return digest, image.pinned(name, digest, self.wait() / 2)  # it asks twice
 
 
 def reason(error):
@@ -73,6 +73,17 @@ def identify(host, vmid, name=None, tag=None):
              "tags": [], "tag": tag, "suggested": False, "digest": None, "differences": [], "problem": None,
              "health": {"type": "running"}, **storages(host, conf)}
     try:
+        if not name:
+            # compare also uses the registry helpers in this module.
+            from . import cached_image
+            if cached := cached_image.identify(host, vmid, conf, running, registry):
+                name, tag, digest, defaults, files = cached
+                found.update(image=name, images=[name], tags=[tag], tag=tag, digest=digest, suggested=True,
+                             suggestion_source="archive", comparison={"files": files, "changed": 0, "extra": 0,
+                                                                       "names": [], "extra_names": []},
+                             differences=differences(conf, defaults),
+                             health=in_time(health, listing.address(conf) if running else None, defaults["ports"]))
+                return found
         if name:
             found["tags"] = registry.tags(name)
         else:

@@ -253,3 +253,11 @@ test('choosing during the search drops it', () => {
   assert.equal(imageToSearch(first(CERTAIN)), null);
   assert.equal(imageToSearch(first(NOTHING)), null);
 });
+
+test('a verified archive fills the form without a second comparison', () => {
+  const state = run([asked(1), answered(1, { ...CERTAIN, suggestion_source: 'archive', comparison: result() })]);
+  assert.equal(comparisonOf(state).status, 'same');
+  assert.equal(importLabel(state), 'Import as 1.37.5');
+  assert.equal(buildPayload(state).digest, CERTAIN.digest);
+  assert.equal(buildPayload(reduce(state, asked(2, OTHER))), null);
+});

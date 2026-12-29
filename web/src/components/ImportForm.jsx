@@ -54,7 +54,7 @@ function useCandidate(vmid) {
     return () => searchRef.current.stop?.abort();
   }, [toSearch, find]);
 
-  const digest = digestToCompare(state);
+  const digest = state.answer?.suggestion_source === 'archive' && state.files?.status === 'done' ? null : digestToCompare(state);
   const comparingRef = useRef({ id: 0, stop: null });
   const compare = useCallback(async () => {
     comparingRef.current.stop?.abort();
@@ -133,7 +133,7 @@ export function ImportForm({ candidate, storages, saving, error, onCancel, onImp
 
       {!findingOut && !choice && (
         <>
-          {!problem && <Banner tone="info" title="This container was not recognized">Search for its image, or import it without one.</Banner>}
+          {!problem && <Banner tone="info" title="The installed image could not be confirmed">Enter its image, search for it, or import it without one.</Banner>}
           <div className="field-grid import-ways">
             <ImageSearch id={`${id}-search`} label="Find its image" onPick={pickImage} />
             <div className="field">
@@ -147,6 +147,11 @@ export function ImportForm({ candidate, storages, saving, error, onCancel, onImp
 
       {!findingOut && choice && (
         <>
+          {choice === 'image' && !state.asked.image && !state.tag && (
+            <Banner tone="info" title="The installed image could not be confirmed">
+              Check the suggested image or choose another one.
+            </Banner>
+          )}
           <div className="field-grid">
             <div className="field">
               <label htmlFor={`${id}-image`}>Image</label>
@@ -168,6 +173,7 @@ export function ImportForm({ candidate, storages, saving, error, onCancel, onImp
                 tag={tag}
                 tags={state.tags}
                 suggested={isSuggested(state)}
+                fromArchive={answer?.suggestion_source === 'archive'}
                 found={isFound(state) ? comparisonOf(state)?.status : null}
                 search={state.search}
                 onFind={find}

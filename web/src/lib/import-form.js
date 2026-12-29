@@ -25,7 +25,7 @@ export const EMPTY = {
   image: null,
   tags: [],
   tag: null,
-  suggested: null, // {image, tag} read from the container's variables: a sign, not a proof
+  suggested: null, // {image, tag} from the host’s identification of the container
   backup: null,
   stage: null,
   health: { type: 'running' },
@@ -90,6 +90,8 @@ function receive(state, answer) {
     ...state,
     request: null,
     answer,
+    files: answer.suggestion_source === 'archive' && answer.digest && isWhole(answer.comparison)
+      ? { digest: answer.digest, status: 'done', answer: answer.comparison } : null,
     running: answer.running,
     choice: image ? IMAGE : '',
     images: askedImage ? union(...state.images, image) : union(...(answer.images || []), image),

@@ -244,12 +244,12 @@ def box(folder):
     return inner
 
 
-def merged(layers):
+def merged(layers, *, archive_layers=False):
     """What a container of these layers starts with: {path: (size, sha256)}, or the target if it is a symbolic link."""
     tree, entries = {}, 0
     for layer in layers:
         new, gone, emptied = {}, set(), set()
-        with tarfile.open(layer, "r:") as tar:
+        with (tarfile.open(fileobj=layer, mode="r:*") if archive_layers else tarfile.open(layer, "r:")) as tar:
             for entry in tar:
                 entries += 1
                 if entries > ENTRIES:
