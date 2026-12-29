@@ -102,6 +102,11 @@ shows [how to restore it by hand](docs/restore.md).
 
 Anything written to the app while the new version is being checked is lost if the update is undone.
 
+When importing an existing OCI container, Nucleus can prefill the image and version from an OCI archive in the
+host's local template cache. It uses a versioned Docker Hub, GHCR or Quay reference in the archive, or checks GHCR
+using GitHub source and version labels. It compares the container's program files with the archive and verifies the
+image at the registry. If it cannot confirm a match, you can enter the image yourself or import for management only.
+
 ## Requirements
 
 Proxmox VE 9.1 or later, with `skopeo` and `rsync`. The app must be an unprivileged container, on

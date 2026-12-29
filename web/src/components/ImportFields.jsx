@@ -55,7 +55,7 @@ export function ImageSearch({ id, label, onPick }) {
   );
 }
 
-export function VersionField({ id, tag, tags, suggested, found, search, waiting, onPick, onFind, onManageOnly }) {
+export function VersionField({ id, tag, tags, suggested, fromArchive, found, search, waiting, onPick, onFind, onManageOnly }) {
   const searching = search?.status === 'running';
   const [filter, setFilter] = useState(null);
   const { items, hidden } = versionChoices(tags, filter ?? '');
@@ -88,7 +88,10 @@ export function VersionField({ id, tag, tags, suggested, found, search, waiting,
           The version could not be found: {search.message} <button type="button" className="link-btn" onClick={onFind}>Try again</button>
         </span>
       )}
-      {suggested && !found && <span id={`${id}-help`} className="help">Read from the container&rsquo;s variables. Change it if you know that it runs another one.</span>}
+      {suggested && !found && <span id={`${id}-help`} className="help">
+        {fromArchive ? 'Matched to a cached OCI archive and verified against the published image.' :
+          'Read from the container’s variables. Change it if you know that it runs another one.'}
+      </span>}
       {!suggested && !found && !waiting && !searching && (
         <span id={`${id}-help`} className="help">
           A wrong version can break a later update.{' '}
