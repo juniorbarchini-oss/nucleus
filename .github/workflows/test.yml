@@ -1,9 +1,11 @@
 name: Tests
 
 on:
+  # Once for each commit. main only receives commits that were tested here, and a release checks that they were.
   push:
-    branches: [main, develop]
+    branches: [develop, "hotfix/**"]
   pull_request:
+    branches: [develop]
   workflow_call:
 
 permissions:

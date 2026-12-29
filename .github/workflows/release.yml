@@ -24,12 +24,32 @@ jobs:
           grep -qx "VERSION = \"$version\".*" host/oci_console/__init__.py || { echo "The program of the host has another version"; exit 1; }
           grep -qx "## $version" CHANGELOG.md || { echo "CHANGELOG.md has no notes for $version"; exit 1; }
 
-  tests:
+  # The tests take long. If they all passed for this same commit, they are not run again.
+  tested:
     needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count) || count=0
+          if [ "$count" -gt 0 ]; then passed=true; else passed=false; fi
+          echo "Tests of $GITHUB_SHA passed before: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     uses: ./.github/workflows/test.yml
 
   image:
-    needs: tests
+    needs: [tested, tests]
+    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.tested.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -64,6 +84,7 @@ jobs:
 
   release:
     needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
