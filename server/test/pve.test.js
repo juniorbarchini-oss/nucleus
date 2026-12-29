@@ -61,3 +61,41 @@ test('an address may be short and gets the usual port', () => {
   assert.equal(parseUrl('https://docker.lan/x', 9443), 'https://docker.lan:9443');
   for (const bad of ['http://192.0.2.5', 'https://a:b@c', 'a b']) assert.throws(() => parseUrl(bad), (e) => e.status === 400);
 });
+
+// Proxmox hangs up after 5 s without use, sometimes just as the next request leaves.
+test('a connection that the server closes when it is used again is not a failure', async (t) => {
+  const fake = await fakePve(t, folder(t), { 'GET /version': { version: '9' }, 'POST /nodes/localhost/lxc/9901/status/start': 'UPID' });
+  const orders = [];
+  const used = new WeakSet();
+  const [answer] = fake.server.listeners('request');
+  fake.server.removeAllListeners('request');
+  fake.server.on('request', (req, res) => {
+    if (req.method === 'POST') orders.push(req.url);
+    if (used.has(req.socket)) return req.socket.destroy();
+    used.add(req.socket);
+    return answer(req, res);
+  });
+  const { fingerprint } = await certificateOf(fake.url);
+  const pve = makePve({ url: fake.url, token: TOKEN, fingerprint });
+  t.after(() => pve.close());
+  for (let i = 0; i < 3; i++) assert.deepEqual(await pve.get('/version'), { version: '9' });
+  await assert.rejects(pve.power(9901, 'start'), /does not answer/); // it may have been carried out: only a person repeats it
+  assert.equal(orders.length, 1);
+});
+
+test('a connection without use is left soon, but a slow answer is waited for', async (t) => {
+  const fake = await fakePve(t, folder(t), { 'GET /version': 1 });
+  const sockets = new Set();
+  const [answer] = fake.server.listeners('request');
+  fake.server.removeAllListeners('request');
+  fake.server.on('request', (req, res) => { sockets.add(req.socket); setTimeout(answer, 300, req, res); });
+  const { fingerprint } = await certificateOf(fake.url);
+  const pve = makePve({ url: fake.url, token: TOKEN, fingerprint, idle: 100 });
+  t.after(() => pve.close());
+  assert.equal(await pve.get('/version'), 1);
+  assert.equal(await pve.get('/version'), 1);
+  assert.equal(sockets.size, 1);
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(await pve.get('/version'), 1);
+  assert.equal(sockets.size, 2);
+});

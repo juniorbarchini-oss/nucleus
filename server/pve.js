@@ -51,13 +51,14 @@ export async function trusted(url, fingerprint, extra) {
   return socket;
 }
 
-export function makePve({ url, token, fingerprint }) {
-  const agent = new https.Agent({ keepAlive: true, maxSockets: 6 });
+export function makePve({ url, token, fingerprint, idle = 3000 }) {
+  // Proxmox closes a connection after 5 s without use, so it is left before that.
+  const agent = new https.Agent({ keepAlive: true, maxSockets: 6, timeout: idle });
   agent.createConnection = (_options, done) => {
     trusted(url, fingerprint).then((socket) => done(null, socket), done);
   };
 
-  function request(method, path, query) {
+  function request(method, path, query, again = method === 'GET') {
     const search = query ? `?${new URLSearchParams(query)}` : '';
     return new Promise((resolve, reject) => {
       const req = https.request({ ...target(url), agent, method, path: `/api2/json${path}${search}`, timeout: TIMEOUT, headers: { Authorization: `PVEAPIToken=${token}`, ...(method === 'GET' ? {} : { 'Content-Length': 0 }) } }, async (res) => {
@@ -72,7 +73,11 @@ export function makePve({ url, token, fingerprint }) {
         }
       });
       req.on('timeout', () => req.destroy(new Error('it took too long')));
-      req.on('error', (e) => reject(e.status ? e : unreachable(e)));
+      req.on('error', (e) => {
+        // The server hung up just as this was being sent. Reading again is safe; an order is never repeated.
+        if (again && req.reusedSocket && ['ECONNRESET', 'EPIPE'].includes(e.code)) return resolve(request(method, path, query, false));
+        reject(e.status ? e : unreachable(e));
+      });
       req.end();
     });
   }
