@@ -175,7 +175,8 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const server = connection.server();
     if (!server) return null;
     const { sources } = await apps.overview();
-    return { ...server, connected: !sources.proxmox.error && !sources.host.error, only: apps.only() };
+    // A slow answer is not a disconnection: the pages say that it is slow.
+    return { ...server, connected: ![sources.proxmox, sources.host].some((source) => source.error && !source.late), only: apps.only() };
   });
   route('POST', '/api/server/probe', 'admin', ({ body }) => connection.probe(body));
   route('POST', '/api/server', 'admin', async ({ body }) => {
