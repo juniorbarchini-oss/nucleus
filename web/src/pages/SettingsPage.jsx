@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { APP_NAME } from '../lib/brand.js';
 import { DASH, fmtTime, orDash } from '../lib/format.js';
-import { serverIssueCount } from '../lib/servers.js';
 import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, NUCLEUS_REPO_URL, NUCLEUS_THIRD_PARTY_URL,
   formatProgramState, parseNotes, safeExternalUrl, selfUpdateRoute,
 } from '../lib/version.js';
 import { DockerHosts } from '../components/DockerHosts.jsx';
+import { ProxmoxServers } from '../components/ProxmoxServers.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, CopyButton, SecretInput } from '../components/Ui.jsx';
 
@@ -40,7 +40,7 @@ function tabFromSearch(search, isAdmin) {
   return 'account';
 }
 
-export function SettingsPage({ appState, overview, user, search, navigate, version, onRefreshVersion, onVersionUpdated, onNotify, onRefreshState }) {
+export function SettingsPage({ overview, user, search, navigate, version, onRefreshVersion, onVersionUpdated, onNotify, onRefreshState }) {
   const isAdmin = user?.role === 'admin';
   const [tab, setTab] = useState(() => tabFromSearch(search, isAdmin));
   const [checkingVersion, setCheckingVersion] = useState(false);
@@ -67,16 +67,6 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
   const [newUserPw, setNewUserPw] = useState('');
   const [newUserRole, setNewUserRole] = useState('viewer');
 
-  // Server (admin)
-  const [servers, setServers] = useState([]);
-  const [editServerId, setEditServerId] = useState(null);
-  const [srvUrl, setSrvUrl] = useState('');
-  const [srvProbe, setSrvProbe] = useState(null);
-  const [srvTrust, setSrvTrust] = useState(false);
-  const [srvPort, setSrvPort] = useState(22);
-  const [srvRootPw, setSrvRootPw] = useState('');
-  const probeTurn = useRef(0); // an answer that comes after choosing another server is not for that one
-
   const [error, setError] = useState('');
 
   const loadAdminTab = useCallback(async (t) => {
@@ -86,17 +76,6 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
       if (t === 'users') {
         const list = await api.get('/api/users');
         setUsers(list || []);
-      }
-      if (t === 'server') {
-        const list = (await api.get('/api/servers')) || [];
-        setServers(list);
-        if (list.length === 1) {
-          setEditServerId(list[0].id);
-          setSrvUrl(list[0].url || '');
-          setSrvPort(list[0].port || 22);
-        } else if (list.length === 0) {
-          setEditServerId(null);
-        }
       }
     } catch (err) {
       setError(err.message);
@@ -238,62 +217,10 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
     }
   };
 
-  const probeServer = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSrvTrust(false);
-    setSrvProbe(null);
-    const mine = ++probeTurn.current;
-    try {
-      const res = await api.post('/api/servers/probe', { url: srvUrl.trim(), port: Number(srvPort) });
-      if (mine !== probeTurn.current) return;
-      setSrvProbe(res);
-      setSrvPort(res.port || 22);
-    } catch (err) {
-      if (mine === probeTurn.current) setError(err.message);
-    }
-  };
-
-  const saveServer = async (e) => {
-    e.preventDefault();
-    if (!srvProbe || !srvTrust) return;
-    setError('');
-    try {
-      const payload = {
-        url: srvProbe.url,
-        port: Number(srvPort),
-        certificate: srvProbe.certificate.fingerprint,
-        hostKey: srvProbe.hostKey,
-        password: srvRootPw,
-      };
-      if (editServerId) payload.id = editServerId;
-      const res = await api.post('/api/servers', payload);
-      setSrvRootPw('');
-      setSrvProbe(null);
-      if (servers.length > 1) setEditServerId(null);
-      onNotify?.(`Connected to ${res.name}.`, 'good');
-      await loadAdminTab('server');
-      await onRefreshState?.();
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const pickServerToReconnect = (s) => {
-    probeTurn.current += 1;
-    setEditServerId(s.id);
-    setSrvUrl(s.url || '');
-    setSrvPort(s.port || 22);
-    setSrvProbe(null);
-    setSrvTrust(false);
-    setSrvRootPw('');
-    setError('');
-  };
-
   const tabs = [
     ['account', 'Account'],
     ['totp', 'Two-factor'],
-    ...(isAdmin ? [['users', 'Users'], ['server', servers.length > 1 ? 'Servers' : 'Server'], ['docker', 'Docker hosts']] : []),
+    ...(isAdmin ? [['users', 'Users'], ['server', 'Servers'], ['docker', 'Docker hosts']] : []),
     ['about', 'About'],
   ];
 
@@ -465,93 +392,9 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
         </div>
       )}
 
-      {tab === 'server' && isAdmin && (() => {
-        const editing = servers.find((s) => s.id === editServerId) || null;
-        const showForm = servers.length <= 1 || Boolean(editing);
-        return (
-          <div className={servers.length > 0 ? 'card-grid' : 'panel-wide'}>
-            {servers.map((server) => {
-              const issues = serverIssueCount(overview, server.id, 'oci');
-              return (
-                <div key={server.id} className="panel">
-                  <div className="panel-title">
-                    <span>{servers.length > 1 ? server.name : 'Connected server'}</span>
-                    <span className="row" style={{ gap: 8 }}>
-                      <span className={`status ${server.connected ? 'good' : 'bad'}`}>
-                        {server.connected ? 'connected' : 'disconnected'}
-                      </span>
-                      {server.connected && issues > 0 && (
-                        <span className="pill bad">{issues} issue{issues === 1 ? '' : 's'}</span>
-                      )}
-                    </span>
-                  </div>
-                  <dl className="kv-list">
-                    <div><dt>Name</dt><dd className="mono">{orDash(server.name)}</dd></div>
-                    <div><dt>URL</dt><dd className="mono small">{orDash(server.url)}</dd></div>
-                    <div><dt>Allowed VMIDs</dt><dd className="mono small">{orDash(server.only)}</dd></div>
-                    <div><dt>TLS fingerprint</dt><dd className="mono xs break-all">{orDash(server.certificate)}</dd></div>
-                    <div><dt>SSH host key</dt><dd className="mono xs break-all">{orDash(server.hostKey)}</dd></div>
-                  </dl>
-                  {servers.length > 1 && (
-                    <div className="row mt-12" style={{ justifyContent: 'flex-end' }}>
-                      <button type="button" className="btn sm" onClick={() => pickServerToReconnect(server)}>
-                        Reconnect
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {showForm && (
-              <div className={`panel ${servers.length > 0 ? '' : 'review-narrow'}`}>
-                <div className="panel-title">
-                  <span>
-                    {editing
-                      ? (servers.length > 1 ? `Reconnect ${editing.name}` : 'Reconnect or rotate host trust')
-                      : 'Connect Proxmox server'}
-                  </span>
-                  {servers.length > 1 && editing && (
-                    <button type="button" className="btn sm ghost" onClick={() => { probeTurn.current += 1; setEditServerId(null); setSrvProbe(null); }}>Cancel</button>
-                  )}
-                </div>
-                {!appState.secure && (
-                  <Banner tone="warn" title="Unencrypted connection (plain HTTP)">
-                    The root password travels unencrypted over the local network over plain HTTP.
-                  </Banner>
-                )}
-                <form className="inline-form" onSubmit={probeServer}>
-                  <div className="field">
-                    <label htmlFor="srv-settings-url">Proxmox API URL</label>
-                    <input id="srv-settings-url" type="url" value={srvUrl} onChange={(e) => setSrvUrl(e.target.value)} placeholder="https://192.0.2.5:8006" required />
-                  </div>
-                  <div className="field short">
-                    <label htmlFor="srv-settings-port">SSH port</label>
-                    <input id="srv-settings-port" type="number" min="1" max="65535" value={srvPort} onChange={(e) => setSrvPort(e.target.value)} required />
-                  </div>
-                  <button type="submit" className="btn">Probe fingerprints</button>
-                </form>
-
-                {srvProbe && (
-                  <form className="field-stack mt-16" onSubmit={saveServer}>
-                    <div className="field"><label>TLS fingerprint</label><div className="fingerprint-box">{srvProbe.certificate.fingerprint}</div></div>
-                    <div className="field"><label>SSH host key</label><div className="fingerprint-box">{srvProbe.hostKey}</div></div>
-                    <label className="ack-check">
-                      <input type="checkbox" checked={srvTrust} onChange={(e) => setSrvTrust(e.target.checked)} />
-                      <span>I confirm both fingerprints belong to this host.</span>
-                    </label>
-                    <div className="field" style={{ maxWidth: 380 }}>
-                      <label htmlFor="srv-settings-pw">Root password (used once, never stored)</label>
-                      <SecretInput id="srv-settings-pw" value={srvRootPw} onChange={(e) => setSrvRootPw(e.target.value)} required />
-                    </div>
-                    <div><button type="submit" className="btn primary" disabled={!srvTrust}>Connect server</button></div>
-                  </form>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {tab === 'server' && isAdmin && (
+        <ProxmoxServers overview={overview} onNotify={onNotify} onChanged={onRefreshState} />
+      )}
 
       {tab === 'docker' && isAdmin && <DockerHosts overview={overview} onNotify={onNotify} onChanged={onRefreshState} />}
 

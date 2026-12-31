@@ -48,6 +48,7 @@ export function makeHostLink({ retry, patience, tagsPatience = 330000, ...where 
   };
 }
 
+export const LEFT = 'The key of the command could not be taken out of the server. It stops working by itself in a few minutes.';
 const REFUSED = 'The server does not accept the key. Run the command there first, as root, and try again.';
 // The command's own key is taken out of the file, unless somebody else is writing it just then: every
 // other key must stay. If it cannot be, it is of no use after its time.
@@ -63,6 +64,7 @@ export async function install({ host, port, key, publicKey, fingerprint, onStep 
   const client = await connect({ host, port, key, fingerprint, refused: REFUSED }).catch((e) => { throw e.message === REFUSED ? new Problem(409, REFUSED) : e; });
   onIn();
   let made = null;
+  let failed = null;
   let tidied = false;
   try {
     const pair = newKey();
@@ -81,9 +83,15 @@ export async function install({ host, port, key, publicKey, fingerprint, onStep 
       link.close();
     }
     made = { key: pair.private, token };
+  } catch (e) {
+    failed = e;
   } finally {
     tidied = await execute(client, tidy(publicKey.split(' ')[1]), undefined, { patience: 20000, onLate: () => client.end() }).then(({ code }) => code === 0, () => false);
     client.end();
+  }
+  if (failed) {
+    if (!tidied && failed instanceof Problem) failed.message += ` ${LEFT}`;
+    throw failed;
   }
   onStep('Ready');
   return { ...made, tidied };

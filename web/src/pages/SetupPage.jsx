@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { APP_NAME } from '../lib/brand.js';
+import { buildConnectPayload, classifyConnectError } from '../lib/proxmox-servers.js';
 import { BrandLogo } from '../components/Icons.jsx';
+import { ProxmoxIdentityFields } from '../components/ProxmoxServers.jsx';
 import { ThemeToggle } from '../components/Shell.jsx';
 import { Banner, SecretInput } from '../components/Ui.jsx';
-import { fmtTime } from '../lib/format.js';
 
 export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify }) {
   const initialStep = appState.setup ? 1 : 2;
@@ -22,8 +23,8 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
   const [probe, setProbe] = useState(null);
   const [port, setPort] = useState(22);
   const [trusted, setTrusted] = useState(false);
-  const [rootPassword, setRootPassword] = useState('');
   const [warnings, setWarnings] = useState([]);
+  const flowTurn = useRef(0);
 
   const submitAccount = async (e) => {
     e.preventDefault();
@@ -56,14 +57,16 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
     setTrusted(false);
     setProbe(null);
     setBusy(true);
+    const mine = ++flowTurn.current;
     try {
       const res = await api.post('/api/servers/probe', { url: url.trim(), port: Number(port) });
+      if (mine !== flowTurn.current) return;
       setProbe(res);
       setPort(res.port || 22);
     } catch (err) {
-      setError(err.message);
+      if (mine === flowTurn.current) setError(err.message);
     } finally {
-      setBusy(false);
+      if (mine === flowTurn.current) setBusy(false);
     }
   };
 
@@ -74,20 +77,12 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
       setError('Confirm both fingerprints before connecting.');
       return;
     }
-    if (!rootPassword) {
-      setError('Enter the Proxmox root password to install the host helper once.');
-      return;
-    }
     setBusy(true);
+    const mine = ++flowTurn.current;
     try {
-      const res = await api.post('/api/servers', {
-        url: probe.url,
-        port: Number(port),
-        certificate: probe.certificate.fingerprint,
-        hostKey: probe.hostKey,
-        password: rootPassword,
-      });
-      setRootPassword('');
+      const payload = buildConnectPayload({ probe, port });
+      const res = await api.post('/api/servers', payload);
+      if (mine !== flowTurn.current) return;
       if (res.warnings?.length) {
         setWarnings(res.warnings);
         onNotify?.('Server connected with warnings.', 'warn');
@@ -96,9 +91,33 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
         await onComplete();
       }
     } catch (err) {
-      setError(err.message);
+      if (mine !== flowTurn.current) return;
+      const decision = classifyConnectError(err);
+      if (decision.action === 'restart') {
+        setProbe(null);
+        setTrusted(false);
+      }
+      setError(decision.message);
     } finally {
-      setBusy(false);
+      if (mine === flowTurn.current) setBusy(false);
+    }
+  };
+
+  const handleUrlChange = (val) => {
+    setUrl(val);
+    if (probe) {
+      flowTurn.current += 1;
+      setProbe(null);
+      setTrusted(false);
+    }
+  };
+
+  const handlePortChange = (val) => {
+    setPort(val);
+    if (probe) {
+      flowTurn.current += 1;
+      setProbe(null);
+      setTrusted(false);
     }
   };
 
@@ -166,59 +185,38 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
 
         {step === 2 && warnings.length === 0 && (
           <div className="field-stack">
-            {!appState.secure && (
-              <Banner tone="warn" title="Unencrypted connection (plain HTTP)">
-                This page was opened over HTTP. Your Proxmox root password will travel unencrypted over the local network. Use HTTPS if this network is not fully trusted.
-              </Banner>
-            )}
-
             <form className="field-stack" onSubmit={runProbe}>
               <div className="field">
                 <label htmlFor="srv-url">Proxmox API address</label>
                 <div className="docker-where">
                   <div className="field">
-                    <input id="srv-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://192.0.2.5:8006" required />
+                    <input id="srv-url" type="url" value={url} onChange={(e) => handleUrlChange(e.target.value)} placeholder="https://192.0.2.5:8006" required />
                   </div>
                   <div className="field port">
-                    <input type="number" min="1" max="65535" value={port} onChange={(e) => setPort(e.target.value)} aria-label="SSH port" title="SSH port" required />
+                    <input type="number" min="1" max="65535" value={port} onChange={(e) => handlePortChange(e.target.value)} aria-label="SSH port" title="SSH port" required />
                   </div>
                   <button type="submit" className="btn" disabled={busy}>
                     {busy ? 'Probing…' : 'Probe fingerprints'}
                   </button>
                 </div>
-                <span className="help">Reads TLS certificate and SSH host key without sending any credentials.</span>
+                <span className="help">Reads the TLS certificate and SSH host key without changing anything on the server.</span>
               </div>
             </form>
 
             {probe && (
               <form className="field-stack" onSubmit={connectServer}>
-                <div className="field">
-                  <label>TLS certificate fingerprint</label>
-                  <div className="fingerprint-box">{probe.certificate.fingerprint}</div>
-                  <span className="help">
-                    Subject: {probe.certificate.name || '—'} · Valid until: {fmtTime(probe.certificate.until)}
-                  </span>
-                </div>
-                <div className="field">
-                  <label>SSH host key fingerprint</label>
-                  <div className="fingerprint-box">{probe.hostKey}</div>
-                </div>
-                <label className="ack-check">
-                  <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />
-                  <span>I verified both the TLS certificate and SSH host key belong to this Proxmox host.</span>
-                </label>
+                <ProxmoxIdentityFields
+                  probe={probe}
+                  trusted={trusted}
+                  onTrustChange={setTrusted}
+                  onNotify={onNotify}
+                  confirmLabel="I verified both the TLS certificate and SSH host key belong to this Proxmox host."
+                />
 
-                <div className="field-grid">
-                  <div className="field">
-                    <label htmlFor="srv-rootpw">Host root password (used once, never stored)</label>
-                    <SecretInput id="srv-rootpw" value={rootPassword} onChange={(e) => setRootPassword(e.target.value)} autoComplete="off" required />
-                  </div>
-                </div>
-
-                <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                   <span className="xs muted">Installs the restricted host helper and dedicated API token. May take up to a minute.</span>
                   <button type="submit" className="btn primary" disabled={busy || !trusted}>
-                    {busy ? 'Connecting…' : 'Connect server'}
+                    {busy ? 'Connecting…' : 'Connect'}
                   </button>
                 </div>
               </form>

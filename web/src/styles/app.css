@@ -1020,6 +1020,7 @@ table.t td .sub { display: block; font-size: 12px; color: var(--muted); margin-t
   .review-stack .ver-arrow { padding-top: 16px; font-size: 18px; }
   .ver-box .ver-num { font-size: 17px; }
   .banner { flex-wrap: wrap; }
+  .banner > div:first-of-type { flex: 1 1 calc(100% - 30px); }
   .banner > div:last-child:not(.banner-body):not(:first-of-type) { margin-left: 30px; }
   .outcome-hero { padding: 18px 16px; }
   .outcome-copy h2 { font-size: 20px; }

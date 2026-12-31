@@ -345,6 +345,8 @@ test('two servers with an app of the same number are never mixed', async (t) => 
   const { body: list } = await c.api('GET', '/api/operations');
   assert.deepEqual([list.operations.map((o) => o.server).sort(), list.sources], [['pve1', 'pve2'], { proxmox: {}, docker: {} }]);
   assert.deepEqual((await c.api('GET', '/api/storage')).body.servers.map((s) => s.id), ['proxmox/pve1', 'proxmox/pve2']);
+  // The queue writes when its work ends, and the folder goes away with the test.
+  for (let i = 0; i < 200 && (await c.api('GET', '/api/overview')).body.queue.some((q) => q.state === 'running'); i++) await new Promise((done) => setTimeout(done, 10));
 });
 
 test('one server that is off neither hides nor stops the other', async (t) => {
@@ -391,6 +393,23 @@ test('connecting again keeps the new key and token also when it is cut after the
   c.answers.apps = list;
   assert.notEqual(c.ssh.state.allowed, before);
   assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 200);
+});
+
+test('an order that was being decided does not reach a server on its way out', async (t) => {
+  const c = await withServer(t);
+  let decide;
+  const deciding = new Promise((done) => { c.answers.apps = () => { done(); return new Promise((ok) => { decide = ok; }); }; });
+  const power = c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' });
+  await deciding;
+  let leave;
+  const leaving = new Promise((done) => { c.answers.leave = () => { done(); return new Promise((ok) => { leave = ok; }); }; });
+  const removal = c.api('DELETE', '/api/servers/pve1');
+  await leaving;
+  decide({ apps: [c.lab], only: null });
+  assert.equal((await power).status, 409);
+  leave({ left: true });
+  assert.equal((await removal).status, 200);
+  assert.equal(c.pve.seen.filter((r) => r.method === 'POST').length, 0);
 });
 
 test('a server that is being removed takes no orders', async (t) => {

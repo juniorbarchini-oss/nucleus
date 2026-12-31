@@ -431,6 +431,7 @@ export function App() {
       <HomePage
         overview={overview}
         storage={storage}
+        user={appState.user}
         loading={overviewLoading}
         error={overviewError}
         onRefresh={loadOverview}

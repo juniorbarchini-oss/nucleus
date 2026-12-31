@@ -981,15 +981,30 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      const pendingServerProbes = globalThis.__fakeServerProbes ??= new Map();
+      const LEAVE_PVE_CMD = 'sed -i "/oci-console remote/d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
       if (p === '/api/servers') {
         requireAdmin();
         if (m === 'GET') return send(res, 200, serversCfg);
         if (m === 'POST') {
           const body = await readBody(req);
-          if (!body.password) return send(res, 400, { error: 'Root password is required once.' });
+          const offered = pendingServerProbes.get(body.publicKey);
+          if (!offered || String(body.url || '').includes('192.0.2.98')) {
+            return send(res, 400, { error: 'That key is not valid any more. Start again with the address.' });
+          }
+          offered.tries += 1;
+          if (offered.host === '192.0.2.99' && offered.tries === 1) {
+            return send(res, 409, { error: 'The command has not been run on that server yet.' });
+          }
           const host = new URL(body.url).hostname;
           const existing = body.id ? serversCfg.find((s) => s.id === body.id) : null;
-          const id = existing?.id || body.id || `pve${serversCfg.length + 1}`;
+          if (body.id && !existing) return send(res, 404, { error: 'There is no such server.' });
+          let id = existing?.id;
+          if (!id) {
+            let n = 1;
+            while (serversCfg.some((s) => s.id === `pve${n}`)) n += 1;
+            id = `pve${n}`;
+          }
           const next = {
             id,
             name: existing?.name || id,
@@ -999,24 +1014,47 @@ const server = http.createServer(async (req, res) => {
             certificate: body.certificate,
             hostKey: body.hostKey,
             connected: true,
-            only: existing?.only || '9901, 9900-9949',
+            only: existing?.only ?? null,
           };
           if (existing) Object.assign(existing, next);
           else serversCfg.push(next);
+          pendingServerProbes.delete(body.publicKey);
+          broadcast('overview', getOverview());
           return send(res, 200, { ok: true, id: next.id, name: next.name, warnings: [] });
         }
+      }
+      const gonePve = m === 'DELETE' && p.match(/^\/api\/servers\/([a-z0-9-]+)$/);
+      if (gonePve) {
+        requireAdmin();
+        const at = serversCfg.findIndex((s) => s.id === gonePve[1]);
+        if (at < 0) return send(res, 404, { error: 'There is no such server.' });
+        if (queue.some((q) => q.server === gonePve[1] && ['waiting', 'running'].includes(q.state))) {
+          return send(res, 409, { error: `An operation is running or waiting on ${serversCfg[at].name}. Try again when it ends.` });
+        }
+        const [removed] = serversCfg.splice(at, 1);
+        for (let i = apps.length - 1; i >= 0; i--) {
+          if (apps[i].server === removed.id) apps.splice(i, 1);
+        }
+        broadcast('overview', getOverview());
+        const needsManual = removed.id === 'pve2' || !removed.connected;
+        return send(res, 200, { ok: true, command: needsManual ? LEAVE_PVE_CMD : null });
       }
       if (m === 'POST' && p === '/api/servers/probe') {
         requireAdmin();
         const body = await readBody(req);
         let host = '192.0.2.5';
         try { host = new URL(body.url).hostname; } catch {}
+        const port = Number(body.port || 22);
+        const publicKey = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${crypto.randomBytes(18).toString('base64').replace(/[^A-Za-z0-9]/g, 'A').slice(0, 42)} oci-console-setup`;
+        pendingServerProbes.set(publicKey, { host, port, tries: 0 });
         return send(res, 200, {
           url: body.url,
           host,
-          port: 22,
-          certificate: { fingerprint: 'AB:4C:91:7E:22:0F:14:98:C3:44:72:10:AA:BC:DE:81:3A', name: 'pve1.lab.example', until: '2027-12-23T00:00:00Z' },
+          port,
+          certificate: { fingerprint: 'AB:4C:91:7E:22:0F:14:98:C3:44:72:10:AA:BC:DE:81:3A', name: `${host}.lab.example`, until: '2027-12-23T00:00:00Z' },
           hostKey: 'SHA256:k9xM3pQ8rT2vW5yZ1aB4cD7eF0gH3jK6lM9nP2qR5sT',
+          publicKey,
+          command: `install -d -m 700 /root/.ssh && printf '\\n%s\\n' '${publicKey}' >> "$(readlink -f /root/.ssh/authorized_keys)"`,
         });
       }
       if (p === '/api/docker/hosts') {
