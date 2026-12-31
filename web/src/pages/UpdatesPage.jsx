@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, makeOpId } from '../lib/api.js';
-import { DASH, fmtOpOutcome } from '../lib/format.js';
+import { APP_NAME } from '../lib/brand.js';
+import { DASH, fmtOpOutcome, fmtTime } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { activeQueueItems, buildServerEntries, resolveAppColor } from '../lib/servers.js';
-import { checkAllSummary } from '../lib/version.js';
-import { Icon } from '../components/Icons.jsx';
-import { Banner, EmptyState, Spinner } from '../components/Ui.jsx';
+import {
+  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, checkAllSummary, isNucleusUpdateRow, selfUpdateRoute,
+} from '../lib/version.js';
+import { BrandLogo, Icon } from '../components/Icons.jsx';
+import { Banner, CopyButton, EmptyState, Spinner } from '../components/Ui.jsx';
 
-export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersionUpdated, navigate, onNotify }) {
+export function UpdatesPage({ overview, overviewError, user, version, onRefresh, onVersionUpdated, navigate, onNotify }) {
   const isAdmin = user?.role === 'admin';
   const [picked, setPicked] = useState([]);
   const [checking, setChecking] = useState(false);
@@ -39,6 +42,7 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersio
     for (const s of entries) {
       for (const a of s.apps) {
         if (!a.update) continue;
+        if (isNucleusUpdateRow(a, version)) continue;
         if (s.kind === 'oci') {
           if (canUpdate(a)) {
             r.push({
@@ -100,7 +104,7 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersio
       }
     }
     return { ready: r, manual: m };
-  }, [entries]);
+  }, [entries, version]);
 
   const visibleQueue = useMemo(() => activeQueueItems(overview?.queue), [overview?.queue]);
   const needsQueueDetails = visibleQueue.some((q) => ['rolled-back', 'untouched', 'needs-attention', 'refused'].includes(q.state));
@@ -131,7 +135,7 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersio
     setChecking(true);
     try {
       // The apps and Nucleus itself: if one of the two fails, the other still counts.
-      const [apps, own] = await Promise.allSettled([api.post('/api/versions/check', {}), api.post('/api/version/check', {})]);
+      const [apps, own] = await Promise.allSettled([api.post('/api/versions/check', {}), api.post('/api/version/check', { program: false })]);
       if (own.status === 'fulfilled') onVersionUpdated?.(own.value);
       const { text, tone } = checkAllSummary(apps, own);
       onNotify?.(text, tone);
@@ -160,22 +164,35 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersio
   };
 
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
+  const nucleusAvailable = Boolean(version?.available && version?.latest);
+  const nucleusFailed = Boolean(version?.error);
+  const nucleusUpdateHref = selfUpdateRoute(version);
+  const canUpdateNucleus = Boolean(isAdmin && nucleusAvailable && version?.self?.ready && nucleusUpdateHref);
+  const showNucleusManual = Boolean(isAdmin && nucleusAvailable && !version?.self?.ready);
 
   return (
     <div className="v2-enter">
       <div className="page-head">
         <div>
-          <span className="eyebrow">All servers</span>
+          <span className="eyebrow">All servers &amp; console</span>
           <h1>Updates</h1>
           <p className="lede">
-            Minor and patch updates ready across your servers. Manual updates explain why they cannot run here; major updates are not offered.
+            Minor and patch updates for your servers and {APP_NAME} itself. Manual updates explain why they cannot run here; major updates are not offered.
           </p>
         </div>
         {isAdmin && (
-          <div className="page-actions">
-            <button type="button" className="btn" disabled={checking} onClick={checkVersions}>
+          <div className="page-actions updates-check-action">
+            <button
+              type="button"
+              className="btn"
+              disabled={checking}
+              title={`Checks all servers and ${APP_NAME} for updates`}
+              aria-label={`Check all servers and ${APP_NAME} for updates`}
+              onClick={checkVersions}
+            >
               {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check all</>}
             </button>
+            <span className="updates-check-hint">Includes {APP_NAME}</span>
           </div>
         )}
       </div>
@@ -198,11 +215,102 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersio
       ))}
 
       <div className="p3-stack">
+        {version && (
+          <section
+            className={`surface panel nucleus-update-panel${nucleusAvailable ? ' available' : nucleusFailed ? ' failed' : ''}`}
+            aria-label={`${APP_NAME} version status`}
+          >
+            <div className="nucleus-update-row">
+              <div className="nucleus-update-info">
+                <BrandLogo />
+                <div className="nucleus-update-copy">
+                  <div className="nucleus-update-title">
+                    <strong>{APP_NAME}</strong>
+                    <span className="tag">This console</span>
+                    {nucleusAvailable ? (
+                      <span className="pill info">{version.latest} available</span>
+                    ) : nucleusFailed ? (
+                      <span className="pill warn">Check failed</span>
+                    ) : (
+                      <span className="tag good">Up to date</span>
+                    )}
+                  </div>
+                  <div className="nucleus-update-meta small muted">
+                    {nucleusAvailable ? (
+                      <>
+                        <span className="mono">{version.current || DASH}</span>
+                        {' → '}
+                        <strong className="mono" style={{ color: 'var(--accent)' }}>{version.latest}</strong>
+                        {version.checkedAt ? ` · Checked ${fmtTime(version.checkedAt)}` : ''}
+                      </>
+                    ) : nucleusFailed ? (
+                      <>
+                        <span className="mono">Ver. {version.current || DASH}</span>
+                        {` · ${version.error}`}
+                      </>
+                    ) : (
+                      <>
+                        <span className="mono">Ver. {version.current || DASH}</span>
+                        {version.checkedAt ? ` · Checked ${fmtTime(version.checkedAt)}` : ''}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="nucleus-update-actions">
+                {canUpdateNucleus ? (
+                  <>
+                    <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                      Release notes
+                    </a>
+                    <button type="button" className="btn sm primary" onClick={() => navigate(nucleusUpdateHref)}>
+                      Update to {version.latest}
+                    </button>
+                  </>
+                ) : showNucleusManual ? (
+                  <a className="btn sm primary" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                    Open About
+                  </a>
+                ) : nucleusAvailable ? (
+                  <>
+                    <span className="small muted">Admin required</span>
+                    <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                      Release notes
+                    </a>
+                  </>
+                ) : (
+                  <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                    About &amp; details
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {showNucleusManual && (
+              <div className="cmd-block mt-12">
+                <div className="cmd-block-head">
+                  <span>Update {APP_NAME} manually</span>
+                  <CopyButton value={MANUAL_UPDATE_CMD} label="Copy" className="cmd-copy-btn" onNotify={onNotify} />
+                </div>
+                <pre>{MANUAL_UPDATE_CMD}</pre>
+                <p className="small muted">First set <code>{`${NUCLEUS_IMAGE}:${version.latest}`}</code> as the image in <code>compose.yaml</code>.</p>
+              </div>
+            )}
+          </section>
+        )}
+
         {overview && ready.length === 0 && manual.length === 0 && failedSources.length === 0 && (
           <EmptyState
             icon={<Icon.Check />}
-            title="Everything is up to date"
-            message="No updates are available on any connected server right now."
+            title={nucleusAvailable || nucleusFailed ? 'All connected servers are up to date' : 'Everything is up to date'}
+            message={
+              nucleusAvailable
+                ? `No server app updates are available right now. ${APP_NAME} ${version.latest} is available above.`
+                : nucleusFailed
+                  ? `No server app updates are available right now. ${APP_NAME} itself could not be checked — retry with Check all.`
+                  : `No updates are available on any connected server or for ${APP_NAME} right now.`
+            }
           />
         )}
 

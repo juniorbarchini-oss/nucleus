@@ -519,6 +519,75 @@ table.data th.chk, table.data td.chk { width: 36px; padding-right: 10px; }
 }
 
 /* ---------- Version notice, About tab, and restart screen ---------- */
+.updates-check-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.updates-check-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nucleus-update-panel {
+  padding: 14px 18px;
+}
+.nucleus-update-panel.available {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+.nucleus-update-panel.failed {
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--rule));
+}
+.nucleus-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.nucleus-update-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.nucleus-update-info .lab-logo img {
+  width: 32px;
+  height: 32px;
+}
+.nucleus-update-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.nucleus-update-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14.5px;
+}
+.nucleus-update-meta {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nucleus-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.nucleus-update-panel .cmd-block p {
+  margin: 0;
+  padding: 0 14px 12px;
+  overflow-wrap: anywhere;
+}
+
 .version-notice {
   display: inline-flex;
   align-items: center;
@@ -612,6 +681,20 @@ table.data th.chk, table.data td.chk { width: 36px; padding-right: 10px; }
   }
 }
 @media (max-width: 640px) {
+  .updates-check-action {
+    width: 100%;
+    align-items: stretch;
+  }
+  .updates-check-hint {
+    text-align: center;
+  }
+  .nucleus-update-panel {
+    padding: 12px 14px;
+  }
+  .nucleus-update-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
   .version-notice {
     order: 4;
     width: 100%;

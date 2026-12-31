@@ -120,6 +120,18 @@ test('the version of the console is for everybody, and only an admin makes it lo
   assert.deepEqual([seen.latest, seen.available, seen.notes, seen.program, asked], ['1.0.1', true, 'Fixes', { version: '1.0.0', state: 'current', error: null }, 1]);
 });
 
+test('looking only for a new version does not touch the program on the server', async (t) => {
+  let asked = 0;
+  let upgraded = 0;
+  const c = await withServer(t, { release: { current: '1.0.1', ask: async () => { asked += 1; return { tag_name: 'v1.0.1', body: '' }; } }, program: { current: '1.0.1' } });
+  c.answers.version = () => ({ version: '1.0.0' });
+  c.answers.upgrade = () => { upgraded += 1; return { version: '1.0.1' }; };
+  await c.api('POST', '/api/version/check', { program: false });
+  assert.deepEqual([asked, upgraded], [1, 0]);
+  await c.api('POST', '/api/version/check', {});
+  assert.deepEqual([asked, upgraded], [2, 1]);
+});
+
 test('power only for a listed app without an operation', async (t) => {
   const c = await withServer(t);
   assert.equal((await c.api('POST', '/api/apps/9901/power', { action: 'reboot' })).status, 200);
@@ -275,8 +287,10 @@ test('a server that answers slowly is not shown as disconnected', async (t) => {
   c.pve.server.on('request', (req, res) => { setTimeout(answer, wait, req, res).unref(); });
   await new Promise((done) => setTimeout(done, 4100)); // until the last reading is no longer used
   assert.equal((await c.api('GET', '/api/server')).body.connected, true);
+  assert.equal((await c.api('GET', '/api/state')).body.server.connected, true, 'both say the same');
   wait = 0;
   await c.pve.close();
   await new Promise((done) => setTimeout(done, 300));
   assert.equal((await c.api('GET', '/api/server')).body.connected, false);
+  assert.equal((await c.api('GET', '/api/state')).body.server.connected, false);
 });

@@ -208,8 +208,9 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     };
   }
   route('GET', '/api/version', 'viewer', version);
-  route('POST', '/api/version/check', 'admin', async () => {
-    await Promise.all([releases.check(), programs.check()]);
+  // With `program: false` it only looks: the program on the Proxmox server is not updated on the way.
+  route('POST', '/api/version/check', 'admin', async ({ body }) => {
+    await Promise.all([releases.check(), body?.program === false ? null : programs.check()]);
     return version();
   });
   route('GET', '/api/overview', 'viewer', overview);

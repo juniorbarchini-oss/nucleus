@@ -4,7 +4,8 @@ import { APP_NAME } from '../lib/brand.js';
 import { DASH, fmtTime, orDash } from '../lib/format.js';
 import { serverIssueCount } from '../lib/servers.js';
 import {
-  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, NUCLEUS_REPO_URL, NUCLEUS_THIRD_PARTY_URL, formatProgramState, parseNotes, safeExternalUrl,
+  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, NUCLEUS_REPO_URL, NUCLEUS_THIRD_PARTY_URL,
+  formatProgramState, parseNotes, safeExternalUrl, selfUpdateRoute,
 } from '../lib/version.js';
 import { DockerHosts } from '../components/DockerHosts.jsx';
 import { Icon } from '../components/Icons.jsx';
@@ -275,7 +276,8 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
 
   const programInfo = formatProgramState(version?.program);
   const releaseUrl = safeExternalUrl(version?.url);
-  const canUpdateSelf = Boolean(isAdmin && version?.available && version?.latest && version?.self?.ready);
+  const updateHref = selfUpdateRoute(version);
+  const canUpdateSelf = Boolean(isAdmin && version?.available && version?.latest && version?.self?.ready && updateHref);
   const showManualUpdate = Boolean(isAdmin && version?.available && version?.latest && !version?.self?.ready);
 
   return (
@@ -560,7 +562,7 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
                     <button
                       type="button"
                       className="btn primary"
-                      onClick={() => navigate(`/docker/${encodeURIComponent(version.self.host)}/${encodeURIComponent(version.self.name)}/review?tag=${encodeURIComponent(version.latest)}`)}
+                      onClick={() => navigate(updateHref)}
                     >
                       Update to {version.latest}
                     </button>

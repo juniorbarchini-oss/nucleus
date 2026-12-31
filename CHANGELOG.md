@@ -3,7 +3,7 @@
 ## 1.0.5
 
 - Proxmox is no longer shown as disconnected for a few seconds when it closes an idle connection, nor in Settings when it is only slow to answer.
-- **Check all**, in Updates, also looks for a new version of Nucleus.
+- **Check all**, in Updates, also looks for a new version of Nucleus, and that page shows which one you have and the button to update it.
 - The Portainer connection is gone from Settings. Resources reads the Docker hosts directly, so it is no longer needed; a saved Portainer key is deleted.
 
 ## 1.0.4

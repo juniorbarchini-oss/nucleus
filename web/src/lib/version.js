@@ -132,6 +132,24 @@ export function restartTargetUrl(opId) {
   return opId ? `/operations/${encodeURIComponent(opId)}` : '/';
 }
 
+export function selfUpdateRoute(version) {
+  const host = version?.self?.host;
+  const name = version?.self?.name;
+  const latest = version?.latest;
+  if (!host || !name || !latest) return null;
+  return `/docker/${encodeURIComponent(host)}/${encodeURIComponent(name)}/review?tag=${encodeURIComponent(latest)}`;
+}
+
+// True when a container row is already represented by the dedicated Nucleus panel on Updates.
+export function isNucleusUpdateRow(app, version) {
+  return Boolean(
+    app?.self
+    && version?.available
+    && version?.latest
+    && app?.update?.tag === version.latest,
+  );
+}
+
 // What to say after "Check all". Each argument is a result of Promise.allSettled.
 export function checkAllSummary(apps, own) {
   const failed = apps.status === 'rejected';

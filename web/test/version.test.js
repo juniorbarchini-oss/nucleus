@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, RESTART_TIMEOUT_MS, canSelfUpdate, checkAllSummary,
-  decideRestartStep, dockerLogsCommand, formatProgramState, isSelfUpdateTarget,
-  parseNotes, readSelfRestart, restartTargetUrl, safeExternalUrl, writeSelfRestart,
+  decideRestartStep, dockerLogsCommand, formatProgramState, isNucleusUpdateRow, isSelfUpdateTarget,
+  parseNotes, readSelfRestart, restartTargetUrl, safeExternalUrl, selfUpdateRoute, writeSelfRestart,
 } from '../src/lib/version.js';
 
 test('canSelfUpdate allows only the official Nucleus image', () => {
@@ -92,4 +92,17 @@ test('Check all speaks of the apps and of Nucleus, and one failure does not hide
   assert.deepEqual(checkAllSummary(done({ checked: [] }), broken), { text: 'Checked all servers for updates. Nucleus itself could not be checked.', tone: 'warn' });
   assert.deepEqual(checkAllSummary(done({ checked: [] }), done({ error: 'GitHub is busy.' })), { text: 'Checked all servers for updates. Nucleus itself could not be checked.', tone: 'warn' });
   assert.deepEqual(checkAllSummary(broken, newer), { text: 'The apps could not be checked: No answer. Nucleus 1.0.6 is available.', tone: 'bad' });
+});
+
+test('selfUpdateRoute and isNucleusUpdateRow stay consistent with version availability', () => {
+  const ready = { available: true, latest: '1.0.6', self: { host: 'edge host', name: 'nucleus_app', ready: true } };
+  assert.equal(selfUpdateRoute(ready), '/docker/edge%20host/nucleus_app/review?tag=1.0.6');
+  assert.equal(selfUpdateRoute({ available: true, latest: '1.0.6', self: null }), null);
+  assert.equal(selfUpdateRoute({ available: false, latest: null, self: { host: 'edge', name: 'nucleus' } }), null);
+
+  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, ready), true);
+  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.7' } }, ready), false);
+  assert.equal(isNucleusUpdateRow({ self: false, update: { tag: '1.0.6' } }, ready), false);
+  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, { available: false, latest: '1.0.6' }), false);
+  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, null), false);
 });

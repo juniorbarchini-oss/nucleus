@@ -1142,6 +1142,15 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      if (p === '/api/version' || (m === 'POST' && p === '/api/version/check')) {
+        if (m === 'POST') requireAdmin();
+        return send(res, 200, {
+          current: '1.0.0', enabled: true, everyHours: 12, latest: '1.0.1', available: true, notes: '- An example of what is new.',
+          url: 'https://github.com/juniorbarchini-oss/nucleus/releases', checkedAt: new Date().toISOString(), error: null,
+          program: { version: '1.0.0', state: 'current', error: null }, self: null,
+        });
+      }
+
       if (m === 'POST' && p === '/api/versions/check') {
         requireAdmin();
         return send(res, 200, { checked: apps.filter((a) => a.listed && a.image).map((a) => ({ vmid: a.vmid, error: a.vmid === 304 ? 'Private registry requires staged archive.' : null })) });

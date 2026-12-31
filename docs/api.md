@@ -22,7 +22,7 @@ Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the tex
 | Request | Answer |
 |---|---|
 | `GET /api/version` | `{current, enabled, everyHours, latest, available, notes, url, checkedAt, error, program, self}` |
-| `POST /api/version/check` *admin* | Looks now, and the same answer |
+| `POST /api/version/check` `{}` or `{program: false}` *admin* | Looks now, and the same answer. With `program: false`, the program on the Proxmox server is left as it is |
 
 - `latest`, `notes` and `url` come from the releases of the project. `notes` is plain text with Markdown marks: never show it as HTML.
 - `program`: `{version, state, error}` of the program on the Proxmox server, or `null`. `state`: `current`, `waiting` (something is changing), `updating`, `failed` or `by-hand` (too old to update itself).
