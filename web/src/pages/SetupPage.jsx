@@ -103,22 +103,22 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
     }
   };
 
+  // What was seen, or is still being asked, was about another address.
+  const dropProbe = () => {
+    flowTurn.current += 1;
+    setProbe(null);
+    setTrusted(false);
+    setBusy(false);
+  };
+
   const handleUrlChange = (val) => {
     setUrl(val);
-    if (probe) {
-      flowTurn.current += 1;
-      setProbe(null);
-      setTrusted(false);
-    }
+    dropProbe();
   };
 
   const handlePortChange = (val) => {
     setPort(val);
-    if (probe) {
-      flowTurn.current += 1;
-      setProbe(null);
-      setTrusted(false);
-    }
+    dropProbe();
   };
 
   return (
@@ -190,10 +190,12 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
                 <label htmlFor="srv-url">Proxmox API address</label>
                 <div className="docker-where">
                   <div className="field">
-                    <input id="srv-url" type="url" value={url} onChange={(e) => handleUrlChange(e.target.value)} placeholder="https://192.0.2.5:8006" required />
+                    <input id="srv-url" type="url" value={url} onChange={(e) => handleUrlChange(e.target.value)}
+                  disabled={busy && Boolean(probe)} placeholder="https://192.0.2.5:8006" required />
                   </div>
                   <div className="field port">
-                    <input type="number" min="1" max="65535" value={port} onChange={(e) => handlePortChange(e.target.value)} aria-label="SSH port" title="SSH port" required />
+                    <input type="number" min="1" max="65535" value={port} onChange={(e) => handlePortChange(e.target.value)}
+                  disabled={busy && Boolean(probe)} aria-label="SSH port" title="SSH port" required />
                   </div>
                   <button type="submit" className="btn" disabled={busy}>
                     {busy ? 'Probing…' : 'Probe fingerprints'}

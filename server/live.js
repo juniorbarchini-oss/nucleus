@@ -150,6 +150,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
     async start(server, verb, args, input, id) {
       const link = servers.link(server);
       if (!link) throw new Problem(503, 'No Proxmox server is connected.');
+      if (!servers.ids().includes(server)) throw new Problem(409, 'That server is being removed.');
       claim(goodId(id), main(server));
       const { operation } = await link.ask(verb, [...args, id], input);
       track(operation, main(server)).catch(() => {});

@@ -143,6 +143,7 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
       } else {
         onNotify?.(`Connected to ${res.name}.`, 'good');
       }
+      setByHand(null); // that command would now take out the new key
       resetForm('add', null);
       if (res.warnings?.length) setNotice(res.warnings.join(' · '));
       await load();
@@ -181,22 +182,22 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
     }
   };
 
+  // What was seen, or is still being asked, was about another address.
+  const dropProbe = () => {
+    flowTurn.current += 1;
+    setProbe(null);
+    setTrusted(false);
+    setBusy('');
+  };
+
   const handleUrlChange = (val) => {
     setUrl(val);
-    if (probe) {
-      flowTurn.current += 1;
-      setProbe(null);
-      setTrusted(false);
-    }
+    dropProbe();
   };
 
   const handlePortChange = (val) => {
     setPort(val);
-    if (probe) {
-      flowTurn.current += 1;
-      setProbe(null);
-      setTrusted(false);
-    }
+    dropProbe();
   };
 
   return (
@@ -294,6 +295,7 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
               type="url"
               value={url}
               onChange={(e) => handleUrlChange(e.target.value)}
+              disabled={busy === 'connect'}
               placeholder="https://192.0.2.5:8006"
               autoComplete="off"
               spellCheck={false}
@@ -309,6 +311,7 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
               max="65535"
               value={port}
               onChange={(e) => handlePortChange(e.target.value)}
+              disabled={busy === 'connect'}
               required
             />
           </div>
