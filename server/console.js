@@ -69,7 +69,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   const dockerEngine = makeDockerEngine({ hosts: dockerHosts, live, held: (host) => systems.busy(host), ...docker.engine });
   const notify = makeNotify({ store, ...system.notify });
   const systems = makeSystems({
-    store, live, docker: dockerHosts, proxmox: () => every().filter((s) => !leaving.has(s.id)), notify, taken: (host) => dockerEngine.busy(host), changed: () => show(), ...system,
+    store, live, docker: dockerHosts, proxmox: () => every().filter((s) => !leaving.has(s.id)), notify, taken: (host) => dockerEngine.busy(host), working: (host) => dockerEngine.working(host), changed: () => show(), ...system,
   });
   const storage = makeStorage({
     store,
@@ -143,12 +143,11 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       await Promise.all([...every().map((s) => () => s.lookWhenDue()), lookAtDocker].map((look) => look().catch((e) => console.error(e))));
       looking = false;
     }, 10 * 60000),
-    setInterval(() => { systems.look().catch((e) => console.error(e)); }, 10 * 60000), // also by itself
     setInterval(() => { storage.look().catch((e) => console.error(e)); }, 10 * 60000), // by itself: it may take longer than a round
   ];
   timers.push(setInterval(() => {
     if (releases.due()) releases.check();
-    checkPrograms().catch((e) => console.error(e));
+    checkPrograms().catch((e) => console.error(e)).then(() => systems.look()).catch((e) => console.error(e)); // systems also by themselves
   }, 10 * 60000));
   // The first look waits a little: right after an update, the host is still ending it.
   timers.push(setTimeout(() => {
@@ -288,7 +287,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
         errors[s.id] = e.status ? e.message : 'The answer could not be understood.';
         return [];
       }))), dockerEngine.operations()]);
-    if (problems.length === servers.size && dockerHosts.names().length === Object.keys(others.errors).length) throw problems[0] ?? new Problem(503, 'No server is connected.');
+    if (!systems.operations().length && problems.length === servers.size && dockerHosts.names().length === Object.keys(others.errors).length) throw problems[0] ?? new Problem(503, 'No server is connected.');
     return {
       operations: [...mine.flat(), ...others.operations, ...systems.operations()].sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0)),
       sources: { proxmox: errors, docker: others.errors },

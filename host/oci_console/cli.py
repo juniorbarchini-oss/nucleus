@@ -17,6 +17,7 @@ PROGRAM = "/usr/local/sbin/oci-console"
 VOLID = r"[A-Za-z][\w.\-]*:backup/[\w./:\-]+"
 IMAGE = listing.REPOSITORY.pattern
 VMID, TAG, OPERATION, NUMBER = r"[1-9]\d{2,8}", r"\w[\w.\-]{0,127}", ops.ID.pattern, r"\d{1,9}"
+UID = r"[\w\-]{1,64}"
 DIGEST = image.DIGEST.pattern
 LIMIT = 64 << 10
 LAB = [("--fail-at", "|".join(engine.Work.steps)), ("--kill-at", "|".join(engine.Work.steps))]
@@ -49,10 +50,10 @@ VERBS = {
     "unlist": ([VMID], [], True),
     "terminal": ([VMID], [], True),
     "systems": ([], [], True),
-    "system-look": ([VMID], ["fresh"], True),
-    "system-update": ([VMID, OPERATION], [], True),
-    "system-status": ([VMID, OPERATION, NUMBER], [], True),
-    "system-restart": ([VMID], [], True),
+    "system-look": ([VMID, UID], ["fresh"], True),
+    "system-update": ([VMID, UID, OPERATION], [], True),
+    "system-status": ([VMID, UID, OPERATION, NUMBER], [], True),
+    "system-restart": ([VMID, UID], [], True),
     "version": ([], [], True),
     "upgrade": ([upgrade.PATTERN], [], True),
     "leave": ([], [], True),
@@ -383,20 +384,20 @@ def systems(host):
     say({"systems": debian.systems(host)})
 
 
-def system_look(host, vmid, fresh=None):
-    say({"text": debian.look(host, vmid, bool(fresh))})
+def system_look(host, vmid, uid, fresh=None):
+    say({"text": debian.look(host, vmid, uid, bool(fresh))})
 
 
-def system_update(host, vmid, op_id):
-    say({"snapshot": debian.update(host, vmid, op_id)})
+def system_update(host, vmid, uid, op_id):
+    say({"snapshot": debian.update(host, vmid, uid, op_id)})
 
 
-def system_status(host, vmid, op_id, start):
-    say({"text": debian.status(host, vmid, op_id, start)})
+def system_status(host, vmid, uid, op_id, start):
+    say({"text": debian.status(host, vmid, uid, op_id, start)})
 
 
-def system_restart(host, vmid):
-    debian.restart(host, vmid)
+def system_restart(host, vmid, uid):
+    debian.restart(host, vmid, uid)
     say({"vmid": int(vmid), "restarted": True})
 
 

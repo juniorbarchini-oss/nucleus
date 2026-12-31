@@ -15,12 +15,14 @@ export function makeDockerEngine({ hosts, live, held = () => false, now = Date.n
     if (!sources.has(host)) sources.set(host, { host, link: () => (hosts.names().includes(host) ? hosts.link(host) : null), shape: (op) => shape(host, op), refresh: true });
     return sources.get(host);
   }
+  const beginning = new Map(); // host -> requests without an answer yet
   const unfinished = (host) => live.unfinished(source(host));
 
   async function begin(host, verb, id, wanted) {
     const link = hosts.link(host);
     if (held(host)) throw new Problem(409, `${host} itself is being updated or restarted. Try again when it ends.`);
     live.claim(id, source(host));
+    beginning.set(host, (beginning.get(host) ?? 0) + 1);
     try {
       const { operation } = await link.ask(verb, [id], wanted);
       live.follow(operation, source(host));
@@ -28,6 +30,8 @@ export function makeDockerEngine({ hosts, live, held = () => false, now = Date.n
     } catch (e) {
       if (e.status === 503) looked.delete(host); // it may have begun
       throw e;
+    } finally {
+      beginning.set(host, beginning.get(host) - 1);
     }
   }
 
@@ -55,7 +59,9 @@ export function makeDockerEngine({ hosts, live, held = () => false, now = Date.n
     lost: (host) => looked.delete(host),
     // The operation that an app is in, if there is one.
     operation: (host, name) => unfinished(host).find((op) => op.name === name || op.containers?.includes(name)) ?? null,
-    busy: (host) => unfinished(host).length > 0,
+    busy: (host) => unfinished(host).length > 0 || beginning.get(host) > 0,
+    // Asks the host too: after the console starts, it may not follow yet what runs there.
+    working: async (host) => engine.busy(host) || (await hosts.link(host).hasProgram() && (await listOf(host)).some((op) => !op.outcome)),
     // {operations, errors: {host: text}}
     async operations() {
       const errors = {};

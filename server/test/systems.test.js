@@ -60,8 +60,8 @@ function place(t, { dir = folder(t), clock = { now: Date.now() }, webhook = true
     if (world.silent) throw new Problem(503, 'The host does not answer.');
     if (verb === 'systems') return { systems: world.guests };
     if (verb === 'system-look') return { text: world.box.look };
-    if (verb === 'system-status') return { text: status(world.box, args[2]) };
-    if (verb === 'system-update') return { snapshot: `nucleus-${args[1]}` };
+    if (verb === 'system-status') return { text: status(world.box, args[3]) };
+    if (verb === 'system-update') return { snapshot: `nucleus-${args[2]}` };
     return {};
   } };
   const live = makeLive({ servers: { ids: () => [], link: () => null }, store, name: String, retry: 5 });
@@ -89,7 +89,7 @@ test('every system is found and read, and only the security updates are told, on
 
 test('the lists of packages are read again twice a day, and sooner after a failure', async (t) => {
   const w = place(t);
-  const fresh = () => w.calls.filter((c) => c[0] === 'system-look' && c[2] === 'fresh').length;
+  const fresh = () => w.calls.filter((c) => c[0] === 'system-look' && c[3] === 'fresh').length;
   await w.systems.look();
   await w.systems.look();
   assert.equal(fresh(), 1);
@@ -198,6 +198,41 @@ test('one that does not come back is told after a while', async (t) => {
   w.clock.now += 16 * 60000;
   await until(() => w.systems.operation(ID).outcome === 'failed');
   assert.match(w.systems.operation(ID).detail, /did not come back/);
+});
+
+test('what waits stays while something is installed, and what is kept back is said', async (t) => {
+  const w = place(t);
+  await w.systems.look();
+  w.box.look = say('boot c-1', 'busy', 'broken');
+  w.clock.now += 12 * 3600e3;
+  await w.systems.look();
+  assert.equal(w.systems.list()[1].waiting, 1);
+  const before = w.calls.length;
+  await w.systems.look(); // a check that could not be made is made again soon
+  assert.ok(w.calls.slice(before).some((c) => c[0] === 'system-look' && c[3] === 'fresh'));
+  assert.equal(w.said.length, 1);
+  w.box.state = 'ended 0';
+  w.box.look = say('boot c-1', 'kept nginx');
+  await w.systems.update('lxc.boss.309', ID);
+  await until(() => w.systems.operation(ID).outcome);
+  assert.match(w.systems.operation(ID).detail, /except what would remove other packages: nginx/);
+});
+
+test('an update without a connection is not given up, and a restart needs an answer first', async (t) => {
+  const w = place(t);
+  await w.systems.look();
+  w.host.state = 'running';
+  await w.systems.update('docker.hpbian', ID);
+  w.host.down = true;
+  w.clock.now += 3600e3;
+  const asked = w.calls.length;
+  await until(() => w.calls.length > asked + 3);
+  assert.equal(w.systems.operation(ID).outcome, null);
+  w.host.down = false;
+  w.host.state = 'ended 99';
+  await until(() => w.systems.operation(ID).outcome === 'failed');
+  w.host.down = true;
+  await assert.rejects(w.systems.restart('docker.hpbian', 'abcdefghi3', 'hpbian'), /does not answer/);
 });
 
 test('a webhook is tried before it is kept, and never shown', async (t) => {
