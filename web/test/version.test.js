@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, RESTART_TIMEOUT_MS, canSelfUpdate, checkAllSummary,
-  decideRestartStep, dockerLogsCommand, formatProgramState, isNucleusUpdateRow, isSelfUpdateTarget,
-  parseNotes, readSelfRestart, restartTargetUrl, safeExternalUrl, selfUpdateRoute, writeSelfRestart,
+  decideRestartStep, describeNucleusUpdate, dockerLogsCommand, formatProgramState,
+  isNucleusUpdateRow, isSelfUpdateTarget, parseNotes, readSelfRestart, restartTargetUrl,
+  safeExternalUrl, selfUpdateRoute, updatesEmptyCopy, writeSelfRestart,
 } from '../src/lib/version.js';
+import { byHand, canUpdate } from '../src/lib/hosts.js';
 
 test('canSelfUpdate allows only the official Nucleus image', () => {
   assert.equal(canSelfUpdate({ image: NUCLEUS_IMAGE }), true);
@@ -100,9 +102,131 @@ test('selfUpdateRoute and isNucleusUpdateRow stay consistent with version availa
   assert.equal(selfUpdateRoute({ available: true, latest: '1.0.6', self: null }), null);
   assert.equal(selfUpdateRoute({ available: false, latest: null, self: { host: 'edge', name: 'nucleus' } }), null);
 
-  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, ready), true);
-  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.7' } }, ready), false);
-  assert.equal(isNucleusUpdateRow({ self: false, update: { tag: '1.0.6' } }, ready), false);
-  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, { available: false, latest: '1.0.6' }), false);
-  assert.equal(isNucleusUpdateRow({ self: true, update: { tag: '1.0.6' } }, null), false);
+  const matchingApp = { kind: 'docker', host: 'edge host', name: 'nucleus_app', image: NUCLEUS_IMAGE, self: true, update: { tag: '1.0.6' } };
+  assert.equal(isNucleusUpdateRow(matchingApp, ready, { byHand, canUpdate }), true);
+  assert.equal(isNucleusUpdateRow({ ...matchingApp, host: 'other' }, ready, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow({ ...matchingApp, name: 'other' }, ready, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow({ ...matchingApp, update: { tag: '1.0.7' } }, ready, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow({ ...matchingApp, self: false }, ready, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow(matchingApp, { ...ready, available: false }, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow(matchingApp, { ...ready, self: null }, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow(matchingApp, { ...ready, self: { ...ready.self, ready: false } }, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow(matchingApp, null, { byHand, canUpdate }), false);
+  assert.equal(isNucleusUpdateRow(matchingApp, ready, { isAdmin: false, byHand, canUpdate }), false);
+});
+
+test('describeNucleusUpdate keeps blocked, manual, busy, and non-official self updates visible', () => {
+  const baseVersion = {
+    current: '1.0.5',
+    latest: '1.0.6',
+    checkedAt: '2026-12-31T15:00:00Z',
+    available: true,
+    error: null,
+    self: { host: 'edge', name: 'nucleus', ready: true },
+  };
+  const blockedApp = {
+    kind: 'docker',
+    host: 'edge',
+    name: 'nucleus',
+    image: NUCLEUS_IMAGE,
+    self: true,
+    update: { tag: '1.0.6', blocked: [{ code: 'by-hand', message: 'Compose lives on another host' }] },
+  };
+
+  // Blocked update: no button, reason exposed, row NOT hidden.
+  const blocked = describeNucleusUpdate({ version: baseVersion, overview: { docker: [blockedApp] }, isAdmin: true, byHand, canUpdate });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.action, 'blocked');
+  assert.equal(blocked.updateHref, null);
+  assert.deepEqual(blocked.blockedReasons, ['Compose lives on another host']);
+  assert.equal(blocked.hidesRow(blockedApp), false);
+
+  // self: null in version payload: manual instructions, row NOT hidden.
+  const noSelf = describeNucleusUpdate({
+    version: { ...baseVersion, self: null },
+    overview: { docker: [{ ...blockedApp, update: { tag: '1.0.6', blocked: [] } }] },
+    isAdmin: true,
+    byHand,
+    canUpdate,
+  });
+  assert.equal(noSelf.action, 'manual');
+  assert.equal(noSelf.hidesRow(blockedApp), false);
+
+  // Non-official image (canUpdate false): manual instructions, row NOT hidden.
+  const customImg = { kind: 'docker', host: 'edge', name: 'nucleus', image: 'localhost/oci-console', self: true, update: { tag: '1.0.6' } };
+  const manual = describeNucleusUpdate({ version: baseVersion, overview: { docker: [customImg] }, isAdmin: true, byHand, canUpdate });
+  assert.equal(manual.action, 'manual');
+  assert.equal(manual.hidesRow(customImg), false);
+
+  // Active operation: busy, no button, row NOT hidden.
+  const busyApp = { kind: 'docker', host: 'edge', name: 'nucleus', image: NUCLEUS_IMAGE, self: true, update: { tag: '1.0.6' }, operation: { id: 'op1' } };
+  const busy = describeNucleusUpdate({ version: baseVersion, overview: { docker: [busyApp] }, isAdmin: true, byHand, canUpdate });
+  assert.equal(busy.action, 'busy');
+  assert.equal(busy.updateHref, null);
+  assert.equal(busy.hidesRow(busyApp), false);
+
+  // Ready & unblocked self-update for admin: button enabled, exact row hidden.
+  const readyApp = { kind: 'docker', host: 'edge', name: 'nucleus', image: NUCLEUS_IMAGE, self: true, update: { tag: '1.0.6' } };
+  const ready = describeNucleusUpdate({ version: baseVersion, overview: { docker: [readyApp] }, isAdmin: true, byHand, canUpdate });
+  assert.equal(ready.status, 'available');
+  assert.equal(ready.action, 'update');
+  assert.equal(ready.updateHref, '/docker/edge/nucleus/review?tag=1.0.6');
+  assert.equal(ready.hidesRow(readyApp), true);
+  assert.equal(ready.hidesRow({ ...readyApp, host: 'other' }), false);
+
+  // Viewer sees available update without update button and does not hide row.
+  const viewer = describeNucleusUpdate({ version: baseVersion, overview: { docker: [readyApp] }, isAdmin: false, byHand, canUpdate });
+  assert.equal(viewer.action, 'viewer-available');
+  assert.equal(viewer.updateHref, null);
+  assert.equal(viewer.hidesRow(readyApp), false);
+});
+
+test('describeNucleusUpdate and updatesEmptyCopy never claim up to date when unchecked, keep cached version + error, and hide Check all from viewers', () => {
+  const nullPanel = describeNucleusUpdate({ version: null, isAdmin: true });
+  assert.equal(nullPanel.status, 'unchecked');
+  assert.notEqual(updatesEmptyCopy(nullPanel, true).title, 'Everything is up to date');
+  assert.match(updatesEmptyCopy(nullPanel, true).message, /Check all/);
+  assert.doesNotMatch(updatesEmptyCopy(nullPanel, false).message, /Check all/);
+
+  const initial = describeNucleusUpdate({
+    version: { current: '1.0.5', latest: null, checkedAt: null, available: false, error: null },
+    isAdmin: false,
+  });
+  assert.equal(initial.status, 'unchecked');
+  assert.notEqual(updatesEmptyCopy(initial, false).title, 'Everything is up to date');
+  assert.doesNotMatch(updatesEmptyCopy(initial, false).message, /Check all/);
+
+  const checked = describeNucleusUpdate({
+    version: { current: '1.0.5', latest: '1.0.5', checkedAt: '2026-12-31T15:00:00Z', available: false, error: null },
+    isAdmin: true,
+  });
+  assert.equal(checked.status, 'current');
+  assert.equal(updatesEmptyCopy(checked, true).title, 'Everything is up to date');
+
+  // Cached version + error: both remain visible!
+  const cachedErr = describeNucleusUpdate({
+    version: {
+      current: '1.0.5',
+      latest: '1.0.6',
+      checkedAt: '2026-12-31T15:00:00Z',
+      available: true,
+      error: 'GitHub failed',
+      self: { host: 'edge', name: 'nucleus', ready: true },
+    },
+    isAdmin: true,
+  });
+  assert.equal(cachedErr.status, 'available');
+  assert.equal(cachedErr.latest, '1.0.6');
+  assert.equal(cachedErr.error, 'GitHub failed');
+  assert.match(updatesEmptyCopy(cachedErr, true).message, /1\.0\.6/);
+  assert.match(updatesEmptyCopy(cachedErr, true).message, /GitHub failed/);
+
+  // Failed without cached version: viewer is NOT told to use Check all.
+  const failed = describeNucleusUpdate({
+    version: { current: '1.0.5', latest: null, checkedAt: null, available: false, error: 'GitHub failed' },
+    isAdmin: false,
+  });
+  assert.equal(failed.status, 'failed');
+  assert.doesNotMatch(updatesEmptyCopy(failed, false).message, /Check all/);
+  assert.match(updatesEmptyCopy(failed, true).message, /Check all/);
 });

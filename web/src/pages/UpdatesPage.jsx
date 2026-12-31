@@ -5,7 +5,7 @@ import { DASH, fmtOpOutcome, fmtTime } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { activeQueueItems, buildServerEntries, resolveAppColor } from '../lib/servers.js';
 import {
-  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, checkAllSummary, isNucleusUpdateRow, selfUpdateRoute,
+  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, checkAllSummary, describeNucleusUpdate, updatesEmptyCopy,
 } from '../lib/version.js';
 import { BrandLogo, Icon } from '../components/Icons.jsx';
 import { Banner, CopyButton, EmptyState, Spinner } from '../components/Ui.jsx';
@@ -36,13 +36,18 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
     return out;
   }, [overview, overviewError]);
 
+  const nucleus = useMemo(
+    () => describeNucleusUpdate({ version, overview, isAdmin, byHand, canUpdate }),
+    [version, overview, isAdmin],
+  );
+
   const { ready, manual } = useMemo(() => {
     const r = [];
     const m = [];
     for (const s of entries) {
       for (const a of s.apps) {
         if (!a.update) continue;
-        if (isNucleusUpdateRow(a, version)) continue;
+        if (nucleus.hidesRow(a)) continue;
         if (s.kind === 'oci') {
           if (canUpdate(a)) {
             r.push({
@@ -104,7 +109,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
       }
     }
     return { ready: r, manual: m };
-  }, [entries, version]);
+  }, [entries, nucleus]);
 
   const visibleQueue = useMemo(() => activeQueueItems(overview?.queue), [overview?.queue]);
   const needsQueueDetails = visibleQueue.some((q) => ['rolled-back', 'untouched', 'needs-attention', 'refused'].includes(q.state));
@@ -164,11 +169,11 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
   };
 
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
-  const nucleusAvailable = Boolean(version?.available && version?.latest);
-  const nucleusFailed = Boolean(version?.error);
-  const nucleusUpdateHref = selfUpdateRoute(version);
-  const canUpdateNucleus = Boolean(isAdmin && nucleusAvailable && version?.self?.ready && nucleusUpdateHref);
-  const showNucleusManual = Boolean(isAdmin && nucleusAvailable && !version?.self?.ready);
+  const emptyCopy = updatesEmptyCopy(nucleus, isAdmin);
+  const showNucleusManual = nucleus.action === 'manual';
+  const showNucleusBlocked = nucleus.action === 'blocked';
+  const showNucleusBusy = nucleus.action === 'busy';
+  const canUpdateNucleus = nucleus.action === 'update';
 
   return (
     <div className="v2-enter">
@@ -215,102 +220,136 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
       ))}
 
       <div className="p3-stack">
-        {version && (
-          <section
-            className={`surface panel nucleus-update-panel${nucleusAvailable ? ' available' : nucleusFailed ? ' failed' : ''}`}
-            aria-label={`${APP_NAME} version status`}
-          >
-            <div className="nucleus-update-row">
-              <div className="nucleus-update-info">
-                <BrandLogo />
-                <div className="nucleus-update-copy">
-                  <div className="nucleus-update-title">
-                    <strong>{APP_NAME}</strong>
-                    <span className="tag">This console</span>
-                    {nucleusAvailable ? (
-                      <span className="pill info">{version.latest} available</span>
-                    ) : nucleusFailed ? (
-                      <span className="pill warn">Check failed</span>
-                    ) : (
-                      <span className="tag good">Up to date</span>
-                    )}
-                  </div>
-                  <div className="nucleus-update-meta small muted">
-                    {nucleusAvailable ? (
-                      <>
-                        <span className="mono">{version.current || DASH}</span>
-                        {' → '}
-                        <strong className="mono" style={{ color: 'var(--accent)' }}>{version.latest}</strong>
-                        {version.checkedAt ? ` · Checked ${fmtTime(version.checkedAt)}` : ''}
-                      </>
-                    ) : nucleusFailed ? (
-                      <>
-                        <span className="mono">Ver. {version.current || DASH}</span>
-                        {` · ${version.error}`}
-                      </>
-                    ) : (
-                      <>
-                        <span className="mono">Ver. {version.current || DASH}</span>
-                        {version.checkedAt ? ` · Checked ${fmtTime(version.checkedAt)}` : ''}
-                      </>
-                    )}
-                  </div>
+        <section
+          className={`surface panel nucleus-update-panel${nucleus.available ? ' available' : nucleus.status === 'failed' || nucleus.status === 'blocked' ? ' failed' : ''}`}
+          aria-label={`${APP_NAME} version status`}
+        >
+          <div className="nucleus-update-row">
+            <div className="nucleus-update-info">
+              <BrandLogo />
+              <div className="nucleus-update-copy">
+                <div className="nucleus-update-title">
+                  <strong>{APP_NAME}</strong>
+                  <span className="tag">This console</span>
+                  {nucleus.available && (
+                    <span className="pill info">{nucleus.latest} available</span>
+                  )}
+                  {nucleus.status === 'blocked' && (
+                    <span className="pill warn">Blocked</span>
+                  )}
+                  {nucleus.status === 'current' && (
+                    <span className="tag good">Up to date</span>
+                  )}
+                  {nucleus.status === 'unchecked' && (
+                    <span className="tag">Not checked yet</span>
+                  )}
+                  {nucleus.error && (
+                    <span className="pill warn">Check failed</span>
+                  )}
                 </div>
-              </div>
-
-              <div className="nucleus-update-actions">
-                {canUpdateNucleus ? (
-                  <>
-                    <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
-                      Release notes
-                    </a>
-                    <button type="button" className="btn sm primary" onClick={() => navigate(nucleusUpdateHref)}>
-                      Update to {version.latest}
-                    </button>
-                  </>
-                ) : showNucleusManual ? (
-                  <a className="btn sm primary" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
-                    Open About
-                  </a>
-                ) : nucleusAvailable ? (
-                  <>
-                    <span className="small muted">Admin required</span>
-                    <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
-                      Release notes
-                    </a>
-                  </>
-                ) : (
-                  <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
-                    About &amp; details
-                  </a>
-                )}
+                <div className="nucleus-update-meta small muted">
+                  {nucleus.available ? (
+                    <>
+                      <span className="mono">{nucleus.current || DASH}</span>
+                      {' → '}
+                      <strong className="mono" style={{ color: 'var(--accent)' }}>{nucleus.latest}</strong>
+                      {nucleus.checkedAt ? ` · Checked ${fmtTime(nucleus.checkedAt)}` : ''}
+                    </>
+                  ) : nucleus.status === 'current' ? (
+                    <>
+                      <span className="mono">Ver. {nucleus.current || DASH}</span>
+                      {nucleus.checkedAt ? ` · Checked ${fmtTime(nucleus.checkedAt)}` : ''}
+                    </>
+                  ) : nucleus.status === 'failed' ? (
+                    <>
+                      <span className="mono">Ver. {nucleus.current || DASH}</span>
+                      {nucleus.checkedAt ? ` · Last checked ${fmtTime(nucleus.checkedAt)}` : ''}
+                    </>
+                  ) : (
+                    <>
+                      {nucleus.current ? <span className="mono">Ver. {nucleus.current}</span> : null}
+                      {nucleus.current ? ' · ' : ''}
+                      {isAdmin
+                        ? 'Has not been checked for updates yet. Use Check all to check now.'
+                        : 'Has not been checked for updates yet.'}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
-            {showNucleusManual && (
-              <div className="cmd-block mt-12">
-                <div className="cmd-block-head">
-                  <span>Update {APP_NAME} manually</span>
-                  <CopyButton value={MANUAL_UPDATE_CMD} label="Copy" className="cmd-copy-btn" onNotify={onNotify} />
-                </div>
-                <pre>{MANUAL_UPDATE_CMD}</pre>
-                <p className="small muted">First set <code>{`${NUCLEUS_IMAGE}:${version.latest}`}</code> as the image in <code>compose.yaml</code>.</p>
+            <div className="nucleus-update-actions">
+              {canUpdateNucleus ? (
+                <>
+                  <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                    Release notes
+                  </a>
+                  <button type="button" className="btn sm primary" onClick={() => navigate(nucleus.updateHref)}>
+                    Update to {nucleus.latest}
+                  </button>
+                </>
+              ) : showNucleusManual ? (
+                <a className="btn sm primary" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                  Open About
+                </a>
+              ) : showNucleusBlocked || showNucleusBusy ? (
+                <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                  Release notes
+                </a>
+              ) : nucleus.available ? (
+                <>
+                  <span className="small muted">Admin required</span>
+                  <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                    Release notes
+                  </a>
+                </>
+              ) : (
+                <a className="btn sm ghost" href="/settings?tab=about" onClick={go('/settings?tab=about')}>
+                  About &amp; details
+                </a>
+              )}
+            </div>
+          </div>
+
+          {nucleus.error && (
+            <div className="mt-12">
+              <Banner tone="warn" title="Last update check failed">{nucleus.error}</Banner>
+            </div>
+          )}
+
+          {showNucleusBlocked && nucleus.blockedReasons.length > 0 && (
+            <div className="mt-12">
+              <Banner tone="warn" title="Automatic update blocked">
+                {nucleus.blockedReasons.join(' ')}
+              </Banner>
+            </div>
+          )}
+
+          {showNucleusBusy && (
+            <div className="mt-12">
+              <Banner tone="info" title="Update in progress">
+                An operation is currently running on this container. Open it in Activity for progress.
+              </Banner>
+            </div>
+          )}
+
+          {showNucleusManual && (
+            <div className="cmd-block mt-12">
+              <div className="cmd-block-head">
+                <span>Update {APP_NAME} manually</span>
+                <CopyButton value={MANUAL_UPDATE_CMD} label="Copy" className="cmd-copy-btn" onNotify={onNotify} />
               </div>
-            )}
-          </section>
-        )}
+              <pre>{MANUAL_UPDATE_CMD}</pre>
+              <p className="small muted">First set <code>{`${NUCLEUS_IMAGE}:${nucleus.latest}`}</code> as the image in <code>compose.yaml</code>.</p>
+            </div>
+          )}
+        </section>
 
         {overview && ready.length === 0 && manual.length === 0 && failedSources.length === 0 && (
           <EmptyState
             icon={<Icon.Check />}
-            title={nucleusAvailable || nucleusFailed ? 'All connected servers are up to date' : 'Everything is up to date'}
-            message={
-              nucleusAvailable
-                ? `No server app updates are available right now. ${APP_NAME} ${version.latest} is available above.`
-                : nucleusFailed
-                  ? `No server app updates are available right now. ${APP_NAME} itself could not be checked — retry with Check all.`
-                  : `No updates are available on any connected server or for ${APP_NAME} right now.`
-            }
+            title={emptyCopy.title}
+            message={emptyCopy.message}
           />
         )}
 
