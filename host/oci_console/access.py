@@ -1,6 +1,9 @@
 """The console's account in Proxmox: it can look at everything and act only on the listed apps."""
 import json
 import os
+import tempfile
+import time
+from pathlib import Path
 
 from . import listing, ops
 from .host import ASK
@@ -40,13 +43,24 @@ def leave(host):
         if USER in {user["userid"] for user in host.api("/access/users")} \
                 and TOKEN in {t["tokenid"] for t in host.api(f"/access/users/{USER}/token")}:
             run(["pveum", "user", "token", "remove", USER, TOKEN], ASK)
-        keys = host.keys.resolve()  # on Proxmox, a link into /etc/pve
-        lines = keys.read_text().splitlines(keepends=True) if keys.exists() else []
-        if any(LIMITS in line for line in lines):
-            new = keys.with_name(keys.name + ".oci-console")
-            new.write_text("".join(line for line in lines if LIMITS not in line))
-            try:
-                new.chmod(0o600)
-            except OSError:
-                pass  # /etc/pve sets its own modes
-            os.replace(new, keys)
+        (host.etc / "token").unlink(missing_ok=True)
+        forget_key(host.keys.resolve())  # on Proxmox, a link into /etc/pve
+
+
+def forget_key(keys):
+    """Take the console's key out. Every other one stays, also one that somebody writes meanwhile."""
+    for _ in range(5):
+        old = keys.read_text() if keys.exists() else ""
+        lines = old.splitlines(keepends=True)
+        if not any(LIMITS in line for line in lines):
+            return
+        descriptor, new = tempfile.mkstemp(prefix=keys.name + ".oci-console-", dir=keys.parent)
+        try:
+            with os.fdopen(descriptor, "w") as file:
+                file.write("".join(line for line in lines if LIMITS not in line))
+            if keys.read_text() == old:
+                return os.replace(new, keys)
+        finally:
+            Path(new).unlink(missing_ok=True)
+        time.sleep(1)
+    raise ops.Busy("Something else keeps writing the keys of root. Try again.")

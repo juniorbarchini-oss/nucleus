@@ -17,13 +17,13 @@ import { makeProbe } from './docker/probe.js';
 import { IMAGE, makeVersionCheck } from './version.js';
 import { makeStorage, ofDocker, ofProxmox } from './storage.js';
 
-const BUSY = 'An operation is running or waiting on the current server. Try again when it ends.';
 // By hand, when the server did not answer.
-const LEAVE = 'sed -i "/oci-console remote/d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
+const LEAVE = 'sed -i "\\#oci-console remote\\\" #d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
 const BACKLOG = 4 << 20; // a page that stops reading is cut; it reconnects by itself
 export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {} }) {
   const connections = makeConnections({ store });
   const servers = new Map(); // ID -> all about that Proxmox server
+  const leaving = new Set(); // servers that take no more orders
   const every = () => [...servers.values()];
   // The versions of the Docker apps are read through a Proxmox server: another one is tried if it cannot.
   const readers = () => every().sort((a, b) => b.apps.connected() - a.apps.connected());
@@ -53,7 +53,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     operation: (host, name) => dockerEngine.operation(host, name), onSeen: (host) => dockerEngine.seen(host), onLost: (host) => dockerEngine.lost(host),
   });
   const live = makeLive({
-    servers: { ids: () => [...servers.keys()], link: (id) => servers.get(id)?.link() },
+    servers: { ids: () => [...servers.keys()].filter((id) => !leaving.has(id)), link: (id) => servers.get(id)?.link() },
     store,
     name: (id, vmid) => servers.get(id)?.apps.listed().find((a) => a.vmid === vmid)?.name ?? String(vmid),
     onEnd: (op) => {
@@ -160,17 +160,13 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   // A new server, or one of the list to connect again, with its `id`.
   async function connect(body) {
     if (connecting) throw new Problem(409, 'Another connection is being prepared.');
-    const old = connections.get(body.id)?.server();
-    const moving = !!old && old.hostKey !== body.hostKey; // another machine in its place
-    if (moving && live.busy(old.id)) throw new Problem(409, BUSY);
     connecting = true;
     let made;
     try {
-      made = await connections.connect(body, () => { if (moving && live.busy(old.id)) throw new Problem(409, BUSY); });
+      made = await connections.connect(body);
     } finally {
       connecting = false;
     }
-    if (old && made.id !== old.id) forget(old.id);
     adopt(connections.get(made.id)).apps.forget();
     storage.changed(`proxmox/${made.id}`);
     live.resume([made.id]);
@@ -192,9 +188,10 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     if (connecting) throw new Problem(409, 'Another connection is being prepared.');
     if (live.busy(s.id)) throw new Problem(409, `An operation is running or waiting on ${s.name()}. Try again when it ends.`);
     connecting = true;
+    leaving.add(s.id);
     try {
       const gone = await within(s.ask('leave'), docker.patience ?? 10000, s.name()).then(() => true, (e) => {
-        if (e.status === 409 && !/^Unknown request/.test(e.message)) throw e; // the server says that it cannot be now
+        if (/^(Another operation is running|An operation is not finished)/.test(e.message)) throw e;
         return false;
       });
       connections.remove(s.id);
@@ -202,11 +199,13 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       show();
       return { ok: true, command: gone ? null : LEAVE };
     } finally {
+      leaving.delete(s.id);
       connecting = false;
     }
   });
   proxmoxRoutes(route, (id) => {
     if (!servers.has(id)) throw new Problem(404, 'There is no such server.');
+    if (leaving.has(id)) throw new Problem(409, 'That server is being removed.');
     return servers.get(id);
   });
   unusedRoutes(route, { hosts: dockerHosts, engine: dockerEngine, changed: (host) => storage.changed(`docker/${host}`), looking: (host) => storage.looking(host) });

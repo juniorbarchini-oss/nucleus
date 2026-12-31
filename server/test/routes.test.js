@@ -83,7 +83,7 @@ test('first setup shows both identities, installs and connects', async (t) => {
   assert.equal(seen.hostKey, c.ssh.fingerprint);
   assert.equal(c.pve.seen.length + c.ssh.state.commands.length, 0);
   const wrong = await c.api('POST', '/api/servers', { ...c.place, certificate: 'AA', hostKey: seen.hostKey, publicKey: seen.publicKey });
-  assert.equal(wrong.status, 503);
+  assert.equal(wrong.status, 400);
   assert.equal(c.ssh.state.commands.length, 0); // nothing installed when Proxmox is not the confirmed one
   const wanted = { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey };
   const early = await c.api('POST', '/api/servers', wanted);
@@ -373,25 +373,36 @@ test('a server is not connected twice, and connecting it again keeps its ID', as
   assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 200);
 });
 
-test('another machine in the place of a server takes nothing of the old one', async (t) => {
+test('connecting again never turns a server into another machine', async (t) => {
   const c = await withServer(t);
-  c.answers.tags = () => ({ tags: ['1', '2'] });
-  await c.api('POST', '/api/versions/check', {});
   const other = await machine(t, folder(t));
-  // A restart asked for the old one is still being decided when the new one comes.
+  const { status, body } = await join(c, other.place, { id: 'pve1' });
+  assert.deepEqual([status, /Add it as another server/.test(body.error), other.ssh.state.commands], [409, true, []]);
+  assert.deepEqual((await c.api('GET', '/api/servers')).body.map((s) => [s.id, s.hostKey]), [['pve1', c.ssh.fingerprint]]);
+});
+
+test('connecting again keeps the new key and token also when it is cut after them', async (t) => {
+  const c = await withServer(t);
+  const before = c.ssh.state.allowed;
+  const list = c.answers.apps;
+  c.answers.apps = () => ({ error: 'cut' }); // the check of the new key
+  assert.notEqual((await join(c, c.place, { id: 'pve1' })).status, 200);
+  assert.ok(c.ssh.state.commands.at(-1).includes('grep -vF'), 'the key of the command is taken out also when it fails');
+  c.answers.apps = list;
+  assert.notEqual(c.ssh.state.allowed, before);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 200);
+});
+
+test('a server that is being removed takes no orders', async (t) => {
+  const c = await withServer(t);
   let answer;
-  const asked = new Promise((done) => { c.answers.apps = () => { done(); return new Promise((ok) => { answer = ok; }); }; });
-  const power = c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' });
+  const asked = new Promise((done) => { c.answers.leave = () => { done(); return new Promise((ok) => { answer = ok; }); }; });
+  const removal = c.api('DELETE', '/api/servers/pve1');
   await asked;
-  assert.deepEqual((await join(c, other.place, { id: 'pve1' })).body, { ok: true, id: 'pve1-2', name: 'pve1', warnings: [] });
-  answer({ apps: [c.lab], only: null });
-  assert.notEqual((await power).status, 200);
-  assert.deepEqual([c.pve, other.pve].map((p) => p.seen.filter((r) => r.method === 'POST').length), [0, 0]);
-  const { body } = await c.api('GET', '/api/overview');
-  assert.deepEqual([body.servers.map((s) => s.id), body.apps.map((a) => [a.server, a.update, a.checkedAt])], [['pve1-2'], [['pve1-2', null, null]]]);
-  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 404);
-  const third = await machine(t, folder(t));
-  assert.equal((await join(c, third.place, { id: 'pve1-2' })).body.id, 'pve1-3', 'an ID is not used again');
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' })).status, 409);
+  assert.ok((await c.api('POST', '/api/queue', { items: [{ server: 'pve1', vmid: 9901, tag: '2', digest: `sha256:${'a'.repeat(64)}` }] })).status >= 400);
+  answer({ left: true });
+  assert.deepEqual((await removal).body, { ok: true, command: null });
 });
 
 test('two servers with the same name are told apart, and Usage says which one is off', async (t) => {

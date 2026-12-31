@@ -80,6 +80,10 @@ export function makeConnections({ store, now = Date.now }) {
   if (store.read('portainer', null)) store.write('portainer', null);
   const all = new Map(store.read('servers', []).map((settings) => [settings.id, makeConnection(settings)]));
 
+  function keep(connection, settings) {
+    store.write('servers', [...all.values()].map((c) => (c === connection ? settings : c.settings())));
+    connection.open(settings);
+  }
   const pending = new Map(); // public key -> what probe offered
   // The same machine gets its ID back, and no other ever does.
   const retired = () => store.read('retired', []).map((one) => (typeof one === 'string' ? { id: one } : one));
@@ -98,46 +102,44 @@ export function makeConnections({ store, now = Date.now }) {
       const pair = newKey();
       const publicKey = pair.public.trim();
       for (const [key, { at }] of pending) if (now() - at > PENDING) pending.delete(key);
-      pending.set(publicKey, { host: where.host, port: where.port, key: pair.private, at: now() });
+      pending.set(publicKey, { ...where, certificate: certificate.fingerprint, hostKey, key: pair.private, at: now() });
       return { ...where, certificate, hostKey, publicKey, command: invite(publicKey, new Date(now() + LASTS)) };
     },
-    // With the `id` of a server it is connected again; without one, it is a new server. Another machine
-    // in the place of one gets an ID of its own: nothing asked for the old one, or known about it, is for the new one.
-    // `still()` fails if the change must not be done after all: getting there takes a while.
-    async connect(body, still = () => {}) {
+    // With the `id` of a server it is connected again; without one, it is a new server.
+    async connect(body) {
       const where = place(body);
       if (body.id !== undefined && !(typeof body.id === 'string' && ID.test(body.id) && all.has(body.id))) throw new Problem(404, 'There is no such server.');
-      const offered = pending.get(text(body.publicKey, 'key'));
-      if (!offered || now() - offered.at > PENDING || offered.host !== where.host || offered.port !== where.port) throw new Problem(400, 'That key is not valid any more. Start again with the address.');
       const [certificate, hostKey] = [text(body.certificate, 'certificate'), text(body.hostKey, 'SSH identity')];
+      const old = all.get(body.id) ?? null;
+      if (old && old.settings().hostKey !== hostKey) throw new Problem(409, `That is not the machine that was connected as ${old.name()}. Add it as another server, and remove this one.`);
+      const offered = pending.get(text(body.publicKey, 'key'));
+      const same = offered && Object.entries({ ...where, certificate, hostKey }).every(([name, value]) => offered[name] === value);
+      if (!same || now() - offered.at > PENDING) throw new Problem(400, 'That key is not valid any more. Start again with the address.');
       const twin = [...all.values()].find((c) => c.id !== body.id && c.settings().hostKey === hostKey);
       if (twin) throw new Problem(409, `That server is already connected, as ${twin.name()}.`);
       if ((await certificateOf(where.url)).fingerprint !== certificate) throw new Problem(503, 'Proxmox shows a different certificate than the one you confirmed.');
-      const made = await install({ host: where.host, port: where.port, key: offered.key, publicKey: body.publicKey, fingerprint: hostKey });
+      const made = await install({
+        host: where.host, port: where.port, key: offered.key, publicKey: body.publicKey, fingerprint: hostKey,
+        onIn: () => pending.delete(body.publicKey), // it is taken out of the server too, however this ends
+        // From here on the server does not know the earlier key and token.
+        onMade: ({ key, token }) => { if (old) keep(old, { ...old.settings(), ...where, certificate, key, token }); },
+      });
       const trial = makePve({ url: where.url, token: made.token, fingerprint: certificate });
       try {
         const [nodes, permissions] = await Promise.all([trial.get('/nodes'), trial.get('/access/permissions')]);
-        still();
-        const old = all.get(body.id);
-        const same = old?.settings().hostKey === hostKey;
         const plain = nodes.length === 1 ? nodes[0].node : where.host;
         // Two servers may say the same name, and a person has to tell them apart.
         const name = distinct(plain, where.host, [...all.values()].filter((c) => c !== old).map((c) => c.name()));
-        const id = same ? body.id : idFor(plain, hostKey);
-        if (old && !same) retire(old.settings()); // an address of the old one never leads to another
-        pending.delete(body.publicKey);
-        const settings = { id, ...where, name, certificate, hostKey, key: made.key, token: made.token };
-        store.write('servers', old ? [...all.values()].map((c) => (c === old ? settings : c.settings())) : [...[...all.values()].map((c) => c.settings()), settings]);
-        if (same) old.open(settings);
+        const settings = { id: old?.id ?? idFor(plain, hostKey), ...where, name, certificate, hostKey, key: made.key, token: made.token };
+        if (old) keep(old, settings);
         else {
-          all.set(id, makeConnection(settings));
-          if (old) {
-            all.delete(old.id);
-            old.close();
-          }
+          store.write('servers', [...[...all.values()].map((c) => c.settings()), settings]);
+          all.set(settings.id, makeConnection(settings));
         }
         const extra = extraPermissions(permissions);
-        return { ok: true, id, name, warnings: extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [] };
+        const warnings = extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [];
+        if (!made.tidied) warnings.push('The key of the command could not be taken out of the server. It stops working by itself in a few minutes.');
+        return { ok: true, id: settings.id, name, warnings };
       } finally {
         trial.close();
       }

@@ -59,6 +59,11 @@ if [[ -n $key ]]; then
 		echo "That key is already allowed for root without limits. Create one only for the console." >&2
 		exit 1
 	fi
+	# The servers of a cluster share the keys and the token, so a second one would cut the first one off.
+	if [[ -e $root/etc/pve/corosync.conf && ! -e $root/etc/oci-console/token ]] && grep -qF 'command="/usr/local/sbin/oci-console remote"' "$keys"; then
+		echo "Another server of this cluster is already connected. Only one of each cluster can be." >&2
+		exit 1
+	fi
 fi
 
 # A cut at any moment leaves a program that works, the one from before or the new one: everything is
@@ -108,10 +113,19 @@ if [[ -n $key ]]; then
 	if grep -qxF -- "$line" "$keys"; then
 		echo "The console's key was already allowed."
 	else
-		# The new key replaces the console's earlier one. Any other key stays.
-		{ grep -vF 'command="/usr/local/sbin/oci-console remote"' "$keys" || true; printf '%s\n' "$line"; } >"$keys.oci-console"
-		chmod 600 "$keys.oci-console" 2>/dev/null || true # /etc/pve sets its own modes
-		mv "$keys.oci-console" "$keys"
+		# The new key replaces the console's earlier one. Any other key stays, also one written just now.
+		done= old=$(mktemp)
+		for _ in 1 2 3 4 5; do
+			cat "$keys" >"$old"
+			next=$(mktemp "$keys.oci-console-XXXXXX")
+			{ grep -vF 'command="/usr/local/sbin/oci-console remote"' "$old" || true; printf '%s\n' "$line"; } >"$next"
+			chmod 600 "$next" 2>/dev/null || true # /etc/pve sets its own modes
+			if cmp -s "$keys" "$old"; then mv "$next" "$keys"; done=yes; break; fi
+			rm -f "$next"
+			sleep 1
+		done
+		rm -f "$old"
+		[[ -n $done ]] || { echo "Something else keeps writing $keys. Try again." >&2; exit 1; }
 		echo "Allowed the console's key for root, limited to 'oci-console remote'."
 	fi
 fi

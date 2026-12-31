@@ -2,8 +2,9 @@ import contextlib
 import dataclasses
 import io
 import json
+import unittest.mock
 
-from oci_console import cli, ops
+from oci_console import access, cli, ops
 from tests.fake_host import VMID, HostCase
 
 LOOK = "VM.Audit,Datastore.Audit,Sys.Audit,SDN.Audit"
@@ -78,3 +79,18 @@ class AccessTest(HostCase):
         with ops.lock(self.host.state, "reserve"):
             code, answer, _ = self.leave("")
         self.assertEqual((code, "running" in answer["error"]), (1, True))
+
+    def test_a_key_written_meanwhile_stays(self):
+        keys = self.dir / "authorized_keys"
+        mine = 'restrict,command="/usr/local/sbin/oci-console remote" ssh-ed25519 AAAA oci-console\n'
+        keys.write_text(mine)
+        make = access.tempfile.mkstemp
+
+        def meanwhile(**options):
+            if "BBBB" not in keys.read_text():
+                keys.write_text(keys.read_text() + "ssh-rsa BBBB root@one\n")
+            return make(**options)
+        with unittest.mock.patch("oci_console.access.tempfile.mkstemp", meanwhile), unittest.mock.patch("oci_console.access.time.sleep"):
+            access.forget_key(keys)
+        self.assertEqual(keys.read_text(), "ssh-rsa BBBB root@one\n")
+        self.assertEqual([f.name for f in self.dir.glob("authorized_keys*")], ["authorized_keys"])
