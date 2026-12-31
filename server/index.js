@@ -14,7 +14,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 const RANK = { viewer: 1, admin: 2 };
 
-export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, '../web/dist'), server: connected = () => null, docker = () => 0, extend = () => {}, log = (line) => console.log(JSON.stringify(line)) }) {
+export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, '../web/dist'), servers = () => [], docker = () => 0, extend = () => {}, log = (line) => console.log(JSON.stringify(line)) }) {
   const routes = [];
   // role: null = anyone, 'viewer' = anyone signed in, 'admin'
   function route(method, pattern, role, handler) {
@@ -27,7 +27,7 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
   route('GET', '/api/state', null, ({ req }) => {
     const user = auth.user(req);
     const secure = req.socket.encrypted === true || req.headers['x-forwarded-proto'] === 'https';
-    return { ...auth.state(), user, server: user ? connected() : null, docker: user ? docker() : 0, secure };
+    return { ...auth.state(), user, servers: user ? servers() : [], docker: user ? docker() : 0, secure };
   });
   route('POST', '/api/setup', null, ({ req, res, body }) => auth.setup(req, res, body));
   route('POST', '/api/login', null, ({ req, res, body }) => auth.login(req, res, body));
@@ -117,8 +117,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const auth = makeAuth({ store });
   const allowedHosts = (process.env.ALLOWED_HOSTS || '').split(',').map((h) => h.trim()).filter(Boolean);
   let parts;
-  const app = makeApp({ store, auth, allowedHosts, server: () => parts.server(), docker: () => parts.docker(), extend: (web, given) => { parts = makeConsole(web, { ...given, release: { enabled: process.env.UPDATE_CHECK !== 'false' } }); } });
-  const consoles = attachConsole(app.server, { auth, allowedHosts, pve: parts.connection.pve, mayOpen: parts.mayOpen, mayStay: parts.mayStay, log: (line) => console.log(JSON.stringify(line)) });
+  const app = makeApp({ store, auth, allowedHosts, servers: () => parts.servers(), docker: () => parts.docker(), extend: (web, given) => { parts = makeConsole(web, { ...given, release: { enabled: process.env.UPDATE_CHECK !== 'false' } }); } });
+  const consoles = attachConsole(app.server, { auth, allowedHosts, proxmox: parts.proxmox, log: (line) => console.log(JSON.stringify(line)) });
   app.server.listen(Number(process.env.PORT) || 8090, () => console.log(`Nucleus listens on port ${app.server.address().port}`));
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { consoles.close(); parts.close(); app.close(); process.exit(0); });
 }

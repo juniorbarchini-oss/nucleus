@@ -142,10 +142,10 @@ test('operations of a Docker host, without a Proxmox server', async (t) => {
   p.commands("'python3' '-I' 'run.py' 'update' 'aaaaaaaaaa'", '{"name": "web", "tag": "1.2.4"}');
   p.step(A, 'tidying', { outcome: 'updated' });
   const { status, body } = await c.api('GET', '/api/operations');
-  assert.deepEqual([status, body.operations.map((o) => [o.id, o.kind]), body.sources], [200, [[A, 'docker-update']], { host: null, docker: {} }]);
+  assert.deepEqual([status, body.operations.map((o) => [o.id, o.kind]), body.sources], [200, [[A, 'docker-update']], { proxmox: {}, docker: {} }]);
   const one = await c.api('GET', `/api/operations/${A}?from=1`);
   assert.deepEqual([one.body.app, one.body.events.length], [{ host: 'services', name: 'web' }, 1]);
-  assert.equal((await c.api('GET', `/api/operations/${B}`)).status, 503, 'nobody knows it');
+  assert.equal((await c.api('GET', `/api/operations/${B}`)).status, 404, 'nobody knows it');
   p.listed = []; // it is older than the ones in the list
   assert.equal((await c.api('GET', `/api/operations/${A}`)).body.outcome, 'updated');
 });
@@ -160,15 +160,15 @@ test('a server that does not answer neither delays nor hides the others', async 
     return '{"token": "oci-console@pve!console=token-secret"}\n';
   } });
   const place = { url: pve.url, host: '127.0.0.1', port: ssh.port };
-  const { body: seen } = await c.api('POST', '/api/server/probe', place);
-  assert.equal((await c.api('POST', '/api/server', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' })).status, 200);
+  const { body: seen } = await c.api('POST', '/api/servers/probe', place);
+  assert.equal((await c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' })).status, 200);
   silent = true; // from here on it takes every question and never answers
   await c.api('POST', '/api/docker/services/web/update', WANTED);
   p.step(A, 'tidying', { outcome: 'updated' });
   const started = Date.now();
   const list = await c.api('GET', '/api/operations');
   assert.deepEqual([list.status, list.body.operations.map((o) => o.id)], [200, [A]]);
-  assert.match(list.body.sources.host, /taking too long/);
+  assert.match(list.body.sources.proxmox.pve1, /taking too long/);
   assert.equal((await c.api('GET', `/api/operations/${A}`)).body.outcome, 'updated');
   const unknown = await c.api('GET', `/api/operations/${B}`);
   assert.deepEqual([unknown.status, /Proxmox server is taking too long/.test(unknown.text)], [503, true]);

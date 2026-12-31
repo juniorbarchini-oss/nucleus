@@ -52,7 +52,7 @@ async function fakeProxmox(t, dir, { name = 'a', port = 0, answer = 'OK', termpr
   return pve;
 }
 
-async function setup(t, { proxmox = {}, client, ...options } = {}) {
+async function setup(t, { proxmox = {}, client, mayOpen = () => null, mayStay = () => true, ...options } = {}) {
   const web = await start(t);
   const cookie = await web.setup();
   const fake = await fakeProxmox(t, web.dir, proxmox);
@@ -61,11 +61,11 @@ async function setup(t, { proxmox = {}, client, ...options } = {}) {
   t.after(() => pve.close());
   const lines = [];
   const used = client ? client(pve) : pve;
-  const consoles = attachConsole(web.app.server, { auth: web.auth, allowedHosts: ['console.lan'], pve: () => used, mayOpen: () => null, log: (line) => lines.push(line), ...options });
+  const consoles = attachConsole(web.app.server, { auth: web.auth, allowedHosts: ['console.lan'], log: (line) => lines.push(line), ...options, proxmox: (id) => (id === 'pve1' ? { pve: () => used, mayOpen, mayStay } : null) });
   t.after(() => consoles.close());
 
   const host = web.base.slice('http://'.length);
-  function open({ path = '/api/apps/9901/console', headers = {}, ...rest } = {}) {
+  function open({ path = '/api/servers/pve1/apps/9901/console', headers = {}, ...rest } = {}) {
     const all = Object.entries({ origin: web.base, cookie, ...headers }).filter(([, value]) => value !== undefined);
     const ws = new WebSocket(`ws://${host}${path}`, { headers: Object.fromEntries(all), ...rest });
     const page = { ws, output: [], states: [], closed: null, status: null };
@@ -114,7 +114,7 @@ test('a viewer is refused', async (t) => {
 
 test('any other upgrade gets a plain error', async (t) => {
   const c = await setup(t);
-  for (const path of ['/', '/api/apps/99/console', '/api/apps/0990/console', '/api/apps/9901/console/', '/api/apps/9901/consoles', '/api/apps/9901%2f/console', '/x/../api/apps/9901/shell', '/api/apps/1234567890/console']) {
+  for (const path of ['/', '/api/servers/pve1/apps/99/console', '/api/servers/pve1/apps/0990/console', '/api/servers/pve1/apps/9901/console/', '/api/servers/pve1/apps/9901/consoles', '/api/servers/pve1/apps/9901%2f/console', '/x/../api/servers/pve1/apps/9901/shell', '/api/servers/pve1/apps/1234567890/console']) {
     assert.equal(await c.refused({ path }), 404, path);
   }
   assert.ok(quiet(c.fake));
@@ -128,7 +128,7 @@ test('a session that cannot be read refuses instead of stopping the server', asy
 test('only what mayOpen allows, with its reason', async (t) => {
   const asked = [];
   const c = await setup(t, { mayOpen: async (vmid) => { asked.push(vmid); return vmid === 9901 ? null : 'This app is not listed.'; } });
-  const page = c.open({ path: '/api/apps/202/console' });
+  const page = c.open({ path: '/api/servers/pve1/apps/202/console' });
   await until(() => page.closed, 'the end');
   assert.deepEqual(page.states, [{ state: 'error', message: 'This app is not listed.' }]);
   assert.ok(quiet(c.fake));
@@ -137,7 +137,6 @@ test('only what mayOpen allows, with its reason', async (t) => {
 });
 
 test('without a server, or with too many consoles, it says so', async (t) => {
-  let there = false;
   const c = await setup(t, { limit: 1, client: (pve) => new Proxy({}, { get: (_, key) => pve[key] }), mayOpen: () => null });
   const first = await c.ready();
   const second = c.open();
@@ -148,10 +147,9 @@ test('without a server, or with too many consoles, it says so', async (t) => {
   await until(() => first.closed && c.fake.consoles[0].readyState === WebSocket.CLOSED, 'room for another');
   await c.ready();
 
-  const none = await setup(t, { pve: () => { there = true; return null; } });
-  const page = none.open();
+  const none = await setup(t);
+  const page = none.open({ path: '/api/servers/pve2/apps/9901/console' });
   await until(() => page.closed, 'the end');
-  assert.ok(there);
   assert.equal(page.states[0].state, 'error');
 });
 
