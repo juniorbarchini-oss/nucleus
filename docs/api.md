@@ -35,8 +35,6 @@ Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the tex
 | `GET /api/server` | `{name, url, host, port, certificate, hostKey, connected, only}` or `null` |
 | `POST /api/server/probe` `{url, port}` | `{url, host, port, certificate: {fingerprint, name, until}, hostKey}`. Nothing is sent to the host; the person confirms both |
 | `POST /api/server` `{url, port, certificate, hostKey, password}` | `{ok, name, warnings: [text]}`. Takes up to a minute. The password is root's, used once and never stored |
-| `GET /api/portainer` · `POST /api/portainer` `{url, token, certificate}` · `DELETE /api/portainer` | `{url, certificate} \| null` |
-| `POST /api/portainer/probe` `{url}` | `{url, certificate: {fingerprint, name, until}}` |
 
 ## Apps
 

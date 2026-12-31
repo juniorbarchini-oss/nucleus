@@ -259,7 +259,6 @@ const extend = ({ route }) => {
   route('GET', '/api/usage', 'viewer', () => ({ sources: [], groups: [...ocis.filter((a) => a.status !== 'stopped').map((a) => ({ name: a.name, kind: 'oci', where: 'pve1', memory: a.memory * MB, single: false, parts: [] })),
     ...Object.values(Object.groupBy(containers, (c) => `${c.host}/${c.project ?? c.name}`)).map((list) => ({ name: list[0].project ?? list[0].name, kind: 'docker', where: list[0].host, memory: list.reduce((s, c) => s + c.memory, 0) * MB, single: list.length === 1, parts: list.map((c) => ({ name: c.name, memory: c.memory * MB })) }))].sort((a, b) => b.memory - a.memory) }));
   route('GET', '/api/server', 'admin', () => ({ name: 'pve1', url: 'https://192.0.2.5:8006', host: '192.0.2.5', port: 22, certificate: 'AB:CD:EF', hostKey: 'SHA256:practice', connected: true, only: null }));
-  route('GET', '/api/portainer', 'admin', () => null);
   route('GET', '/api/docker/hosts', 'admin', () => hostNames.map((name) => ({ name, address: machines[name].ip, port: 22, hostKey: 'SHA256:practice', from: '192.0.2.6', connected: true, error: null })));
   route('GET', '/api/operations', 'viewer', () => ({ operations: operations.map(shownOp), sources: { host: null, docker: {} } }));
   route('GET', '/api/operations/:id', 'viewer', ({ params }) => operations.find((o) => o.id === params.id) ?? (() => { throw new Problem(404, 'There is no such operation.'); })());

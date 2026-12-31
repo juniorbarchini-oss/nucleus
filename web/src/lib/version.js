@@ -1,5 +1,7 @@
 // Release check metadata, self-update eligibility, safe release notes parsing, and restart helpers.
 
+import { APP_NAME } from './brand.js';
+
 export const NUCLEUS_REPOSITORY = 'juniorbarchini-oss/nucleus';
 export const NUCLEUS_IMAGE = `ghcr.io/${NUCLEUS_REPOSITORY}`;
 export const NUCLEUS_REPO_URL = `https://github.com/${NUCLEUS_REPOSITORY}`;
@@ -128,4 +130,19 @@ export function writeSelfRestart(storage, value) {
 
 export function restartTargetUrl(opId) {
   return opId ? `/operations/${encodeURIComponent(opId)}` : '/';
+}
+
+// What to say after "Check all". Each argument is a result of Promise.allSettled.
+export function checkAllSummary(apps, own) {
+  const failed = apps.status === 'rejected';
+  const warnings = failed ? 0 : (apps.value?.checked || []).filter((c) => c.error).length;
+  const version = own.status === 'fulfilled' ? own.value : null;
+  const ownFailed = !version || Boolean(version.error);
+  const said = [];
+  if (failed) said.push(`The apps could not be checked: ${apps.reason?.message || 'unknown error'}`);
+  else if (warnings) said.push(`Checked with ${warnings} warning(s).`);
+  else said.push(ownFailed ? 'Checked all servers for updates.' : `Checked all servers and ${APP_NAME} for updates.`);
+  if (ownFailed) said.push(`${APP_NAME} itself could not be checked.`);
+  else if (version.available && version.latest) said.push(`${APP_NAME} ${version.latest} is available.`);
+  return { text: said.join(' '), tone: failed ? 'bad' : warnings || ownFailed ? 'warn' : 'good' };
 }

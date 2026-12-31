@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5
+
+- Proxmox is no longer shown as disconnected for a few seconds when it closes an idle connection, nor in Settings when it is only slow to answer.
+- **Check all**, in Updates, also looks for a new version of Nucleus.
+- The Portainer connection is gone from Settings. Resources reads the Docker hosts directly, so it is no longer needed; a saved Portainer key is deleted.
+
 ## 1.0.4
 
 - Importing an OCI container no longer needs you to know the name of its image. When the file that Proxmox downloaded is still on the server, Nucleus compares it with the container, checks it against the published version, and fills in the image and the version for you to confirm.

@@ -3,10 +3,11 @@ import { api, makeOpId } from '../lib/api.js';
 import { DASH, fmtOpOutcome } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { activeQueueItems, buildServerEntries, resolveAppColor } from '../lib/servers.js';
+import { checkAllSummary } from '../lib/version.js';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState, Spinner } from '../components/Ui.jsx';
 
-export function UpdatesPage({ overview, overviewError, user, onRefresh, navigate, onNotify }) {
+export function UpdatesPage({ overview, overviewError, user, onRefresh, onVersionUpdated, navigate, onNotify }) {
   const isAdmin = user?.role === 'admin';
   const [picked, setPicked] = useState([]);
   const [checking, setChecking] = useState(false);
@@ -129,10 +130,11 @@ export function UpdatesPage({ overview, overviewError, user, onRefresh, navigate
   const checkVersions = async () => {
     setChecking(true);
     try {
-      const res = await api.post('/api/versions/check', {});
-      const errs = (res.checked || []).filter((c) => c.error);
-      if (errs.length) onNotify?.(`Checked with ${errs.length} warning(s).`, 'warn');
-      else onNotify?.('Checked all servers for updates.', 'good');
+      // The apps and Nucleus itself: if one of the two fails, the other still counts.
+      const [apps, own] = await Promise.allSettled([api.post('/api/versions/check', {}), api.post('/api/version/check', {})]);
+      if (own.status === 'fulfilled') onVersionUpdated?.(own.value);
+      const { text, tone } = checkAllSummary(apps, own);
+      onNotify?.(text, tone);
       await onRefresh?.();
     } catch (err) {
       onNotify?.(err.message, 'bad');
