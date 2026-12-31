@@ -18,6 +18,8 @@ import { IMAGE, makeVersionCheck } from './version.js';
 import { makeStorage, ofDocker, ofProxmox } from './storage.js';
 
 const BUSY = 'An operation is running or waiting on the current server. Try again when it ends.';
+// By hand, when the server did not answer.
+const LEAVE = 'sed -i "/oci-console remote/d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
 const BACKLOG = 4 << 20; // a page that stops reading is cut; it reconnects by itself
 export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {} }) {
   const connections = makeConnections({ store });
@@ -149,6 +151,11 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   live.resume();
   dockerApps.overview().catch((e) => console.error(e)); // and what the Docker hosts were doing
 
+  function forget(id) {
+    servers.delete(id);
+    live.forget(id);
+    store.write(`versions-${id}`, {});
+  }
   let connecting = false;
   // A new server, or one of the list to connect again, with its `id`.
   async function connect(body) {
@@ -163,11 +170,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     } finally {
       connecting = false;
     }
-    if (old && made.id !== old.id) {
-      servers.delete(old.id);
-      live.forget(old.id);
-      store.write(`versions-${old.id}`, {});
-    }
+    if (old && made.id !== old.id) forget(old.id);
     adopt(connections.get(made.id)).apps.forget();
     storage.changed(`proxmox/${made.id}`);
     live.resume([made.id]);
@@ -182,6 +185,26 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   })));
   route('POST', '/api/servers/probe', 'admin', ({ body }) => connections.probe(body));
   route('POST', '/api/servers', 'admin', ({ body }) => connect(body));
+  // Its apps go on as they are. The console takes its key and its token out, or says how to do it.
+  route('DELETE', '/api/servers/:server', 'admin', async ({ params }) => {
+    const s = servers.get(params.server);
+    if (!s) throw new Problem(404, 'There is no such server.');
+    if (connecting) throw new Problem(409, 'Another connection is being prepared.');
+    if (live.busy(s.id)) throw new Problem(409, `An operation is running or waiting on ${s.name()}. Try again when it ends.`);
+    connecting = true;
+    try {
+      const gone = await within(s.ask('leave'), docker.patience ?? 10000, s.name()).then(() => true, (e) => {
+        if (e.status === 409 && !/^Unknown request/.test(e.message)) throw e; // the server says that it cannot be now
+        return false;
+      });
+      connections.remove(s.id);
+      forget(s.id);
+      show();
+      return { ok: true, command: gone ? null : LEAVE };
+    } finally {
+      connecting = false;
+    }
+  });
   proxmoxRoutes(route, (id) => {
     if (!servers.has(id)) throw new Problem(404, 'There is no such server.');
     return servers.get(id);

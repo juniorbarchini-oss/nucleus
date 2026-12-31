@@ -75,8 +75,9 @@ pve.server.on('upgrade', (req, socket, head) => shells.handleUpgrade(req, socket
   });
 }));
 const ssh = await fakeSsh(t, {
-  password: 'demo-root',
+  open: true,
   command(command, input, channel, state) {
+    if (command.startsWith('sh -c') && !command.includes('install.sh')) return '';
     if (command.startsWith('sh -c')) {
       state.allowed = /ssh-ed25519 \S+/.exec(command)[0];
       return '{"token": "oci-console@pve!console=demo"}\n';
@@ -97,9 +98,9 @@ const place = { url: pve.url, port: ssh.port };
 if (!process.env.FRESH) {
   await auth.setup({ headers: {}, socket: {} }, { setHeader() {} }, { name: 'admin', password: 'demo-password' });
   const seen = await parts.connections.probe(place);
-  await parts.connect({ ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'demo-root' });
+  await parts.connect({ ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey });
 }
-app.server.listen(Number(port), '127.0.0.1', () => console.log(`Demo on http://127.0.0.1:${port} (Proxmox ${pve.url}, SSH ${ssh.port}, root password demo-root)`));
+app.server.listen(Number(port), '127.0.0.1', () => console.log(`Demo on http://127.0.0.1:${port} (Proxmox ${pve.url}, SSH ${ssh.port}; there is nothing to paste: every key of the first setup gets in)`));
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
     app.close();

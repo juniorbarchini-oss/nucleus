@@ -16,21 +16,20 @@ export function newKey(generate = () => ssh2.utils.generateKeyPairSync('ed25519'
 // Only codes: the message may carry words of the other side.
 const silent = (e) => `The host does not answer over SSH (${e.code || e.level || 'unknown error'}).`;
 
-export function connect({ host, port = 22, username = 'root', key, password, fingerprint, refused = 'The host no longer accepts the console\'s key. Install the program again in Settings.' }) {
+export function connect({ host, port = 22, username = 'root', key, fingerprint, refused = 'The host no longer accepts the console\'s key. Install the program again in Settings.' }) {
   return new Promise((resolve, reject) => {
     const client = new ssh2.Client();
     let other = false;
     client.on('ready', () => resolve(client));
     client.on('error', (e) => {
       if (other) return reject(new Problem(503, 'The host shows a different SSH identity than the one you confirmed. If you reinstalled it, confirm the new one in Settings.'));
-      if (e.level === 'client-authentication') return reject(new Problem(password ? 400 : 503, password ? 'The host did not accept that password for root.' : refused));
+      if (e.level === 'client-authentication') return reject(new Problem(503, refused));
       reject(new Problem(503, silent(e)));
     });
     // The library says nothing else when the host hangs up halfway through the sign-in.
     client.on('close', () => reject(new Problem(503, 'The host closed the connection before signing in.')));
-    client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => password)));
     client.connect({
-      host, port, username, privateKey: key, password, tryKeyboard: !!password, readyTimeout: 10000, keepaliveInterval: 15000, keepaliveCountMax: 3,
+      host, port, username, privateKey: key, readyTimeout: 10000, keepaliveInterval: 15000, keepaliveCountMax: 3,
       hostVerifier: (found) => { other = print(found) !== fingerprint; return !other; },
     });
   });

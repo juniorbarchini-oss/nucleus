@@ -154,14 +154,15 @@ test('a server that does not answer neither delays nor hides the others', async 
   const { p, c } = await setup(t, { patience: 100 });
   let silent = false;
   const pve = await fakePve(t, c.dir, { 'GET /nodes': [{ node: 'pve1' }], 'GET /access/permissions': {} });
-  const ssh = await fakeSsh(t, { password: 'root-password', command: (command, _input, _channel, state) => {
+  const ssh = await fakeSsh(t, { open: true, command: (command, _input, _channel, state) => {
+    if (command.startsWith('sh -c') && !command.includes('install.sh')) return '';
     if (!command.startsWith('sh -c')) return silent ? null : '{"apps": [], "operations": []}\n';
     state.allowed = /ssh-ed25519 \S+/.exec(command)[0];
     return '{"token": "oci-console@pve!console=token-secret"}\n';
   } });
   const place = { url: pve.url, host: '127.0.0.1', port: ssh.port };
   const { body: seen } = await c.api('POST', '/api/servers/probe', place);
-  assert.equal((await c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' })).status, 200);
+  assert.equal((await c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey })).status, 200);
   silent = true; // from here on it takes every question and never answers
   await c.api('POST', '/api/docker/services/web/update', WANTED);
   p.step(A, 'tidying', { outcome: 'updated' });

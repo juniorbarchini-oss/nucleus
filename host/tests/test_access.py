@@ -1,8 +1,9 @@
 import contextlib
+import dataclasses
 import io
 import json
 
-from oci_console import cli
+from oci_console import cli, ops
 from tests.fake_host import VMID, HostCase
 
 LOOK = "VM.Audit,Datastore.Audit,Sys.Audit,SDN.Audit"
@@ -46,3 +47,34 @@ class AccessTest(HostCase):
         self.assertIn(["role", "modify", "OCIConsole"], calls)
         self.assertNotIn(["user", "add", "oci-console@pve"], calls)
         self.assertLess(calls.index(["user", "token", "remove"]), calls.index(["user", "token", "add"]))
+
+    def leave(self, text):
+        keys = self.dir / "authorized_keys"
+        keys.write_text(text)
+        link = self.dir / "link"
+        link.symlink_to(keys)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["leave"], dataclasses.replace(self.host, keys=link))
+        self.assertTrue(link.is_symlink())
+        return code, json.loads(out.getvalue()), keys.read_text()
+
+    def test_leaving_takes_out_the_token_and_only_the_key_of_the_console(self):
+        self.api["/access/users"] = [{"userid": "oci-console@pve"}]
+        self.api["/access/users/oci-console@pve/token"] = [{"tokenid": "console"}]
+        self.write_api()
+        mine = 'restrict,command="/usr/local/sbin/oci-console remote" ssh-ed25519 AAAA oci-console\n'
+        self.assertEqual(self.leave(f"ssh-rsa BBBB root@one\n{mine}ssh-rsa CCCC root@two\n"),
+                         (0, {"left": True}, "ssh-rsa BBBB root@one\nssh-rsa CCCC root@two\n"))
+        self.assertIn(["user", "token", "remove", "oci-console@pve", "console"], [c[1:] for c in self.calls("pveum")])
+
+    def test_leaving_twice_is_harmless(self):
+        self.api["/access/users"] = []
+        self.write_api()
+        self.assertEqual(self.leave("ssh-rsa BBBB root@one\n"), (0, {"left": True}, "ssh-rsa BBBB root@one\n"))
+        self.assertEqual([c for c in self.calls("pveum") if "remove" in c], [])
+
+    def test_it_does_not_leave_halfway_through_an_operation(self):
+        with ops.lock(self.host.state, "reserve"):
+            code, answer, _ = self.leave("")
+        self.assertEqual((code, "running" in answer["error"]), (1, True))

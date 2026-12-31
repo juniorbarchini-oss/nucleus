@@ -1,6 +1,6 @@
 // The Proxmox servers: their settings, and the open links to each one.
 import { Problem } from './errors.js';
-import { hostKeyOf, install, makeHostLink } from './hostlink.js';
+import { hostKeyOf, install, invite, makeHostLink, newKey } from './hostlink.js';
 import { certificateOf, extraPermissions, makePve, parseUrl } from './pve.js';
 
 const text = (value, name) => {
@@ -15,6 +15,8 @@ function place({ url, host, port = 22 }) {
 }
 
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
+const PENDING = 15 * 60000; // how long a key that was offered can be used here
+const LASTS = 20 * 60000; // and on the server
 const TAKEN = ['storage', 'apps', 'activity', 'probe']; // words of the addresses
 
 // The ID is made once, from the first name, and stays when the name changes.
@@ -72,11 +74,20 @@ function makeConnection(settings) {
   };
 }
 
-export function makeConnections({ store }) {
+export function makeConnections({ store, now = Date.now }) {
   convert(store);
   // Versions before 1.0.5 could also read Portainer: its key is not kept.
   if (store.read('portainer', null)) store.write('portainer', null);
   const all = new Map(store.read('servers', []).map((settings) => [settings.id, makeConnection(settings)]));
+
+  const pending = new Map(); // public key -> what probe offered
+  // The same machine gets its ID back, and no other ever does.
+  const retired = () => store.read('retired', []).map((one) => (typeof one === 'string' ? { id: one } : one));
+  const retire = ({ id, hostKey }) => store.write('retired', [...retired().filter((one) => one.id !== id), { id, hostKey }]);
+  const idFor = (name, hostKey) => {
+    const before = retired().find((one) => one.hostKey === hostKey && !all.has(one.id));
+    return before?.id ?? newId(name, [...all.keys(), ...retired().map((one) => one.id)]);
+  };
 
   return {
     list: () => [...all.values()],
@@ -84,7 +95,11 @@ export function makeConnections({ store }) {
     async probe(body) {
       const where = place(body);
       const [certificate, hostKey] = await Promise.all([certificateOf(where.url), hostKeyOf(where.host, where.port)]);
-      return { ...where, certificate, hostKey };
+      const pair = newKey();
+      const publicKey = pair.public.trim();
+      for (const [key, { at }] of pending) if (now() - at > PENDING) pending.delete(key);
+      pending.set(publicKey, { host: where.host, port: where.port, key: pair.private, at: now() });
+      return { ...where, certificate, hostKey, publicKey, command: invite(publicKey, new Date(now() + LASTS)) };
     },
     // With the `id` of a server it is connected again; without one, it is a new server. Another machine
     // in the place of one gets an ID of its own: nothing asked for the old one, or known about it, is for the new one.
@@ -92,12 +107,13 @@ export function makeConnections({ store }) {
     async connect(body, still = () => {}) {
       const where = place(body);
       if (body.id !== undefined && !(typeof body.id === 'string' && ID.test(body.id) && all.has(body.id))) throw new Problem(404, 'There is no such server.');
-      const password = text(body.password, 'password');
+      const offered = pending.get(text(body.publicKey, 'key'));
+      if (!offered || now() - offered.at > PENDING || offered.host !== where.host || offered.port !== where.port) throw new Problem(400, 'That key is not valid any more. Start again with the address.');
       const [certificate, hostKey] = [text(body.certificate, 'certificate'), text(body.hostKey, 'SSH identity')];
       const twin = [...all.values()].find((c) => c.id !== body.id && c.settings().hostKey === hostKey);
       if (twin) throw new Problem(409, `That server is already connected, as ${twin.name()}.`);
       if ((await certificateOf(where.url)).fingerprint !== certificate) throw new Problem(503, 'Proxmox shows a different certificate than the one you confirmed.');
-      const made = await install({ host: where.host, port: where.port, password, fingerprint: hostKey });
+      const made = await install({ host: where.host, port: where.port, key: offered.key, publicKey: body.publicKey, fingerprint: hostKey });
       const trial = makePve({ url: where.url, token: made.token, fingerprint: certificate });
       try {
         const [nodes, permissions] = await Promise.all([trial.get('/nodes'), trial.get('/access/permissions')]);
@@ -107,9 +123,9 @@ export function makeConnections({ store }) {
         const plain = nodes.length === 1 ? nodes[0].node : where.host;
         // Two servers may say the same name, and a person has to tell them apart.
         const name = distinct(plain, where.host, [...all.values()].filter((c) => c !== old).map((c) => c.name()));
-        const retired = store.read('retired', []);
-        const id = same ? body.id : newId(plain, [...all.keys(), ...retired]);
-        if (old && !same) store.write('retired', [...retired, old.id]); // an address of the old one never leads to another
+        const id = same ? body.id : idFor(plain, hostKey);
+        if (old && !same) retire(old.settings()); // an address of the old one never leads to another
+        pending.delete(body.publicKey);
         const settings = { id, ...where, name, certificate, hostKey, key: made.key, token: made.token };
         store.write('servers', old ? [...all.values()].map((c) => (c === old ? settings : c.settings())) : [...[...all.values()].map((c) => c.settings()), settings]);
         if (same) old.open(settings);
@@ -125,6 +141,13 @@ export function makeConnections({ store }) {
       } finally {
         trial.close();
       }
+    },
+    remove(id) {
+      const old = all.get(id);
+      retire(old.settings());
+      store.write('servers', [...all.values()].filter((c) => c !== old).map((c) => c.settings()));
+      all.delete(id);
+      old.close();
     },
     close() {
       for (const connection of all.values()) connection.close();

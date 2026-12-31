@@ -35,8 +35,9 @@ Each server has an `id` that never changes, made from its first name: letters, n
 | Request | Answer |
 |---|---|
 | `GET /api/servers` | `[{id, name, url, host, port, certificate, hostKey, connected, only}]` |
-| `POST /api/servers/probe` `{url, port}` | `{url, host, port, certificate: {fingerprint, name, until}, hostKey}`. Nothing is sent to the host; the person confirms both |
-| `POST /api/servers` `{url, port, certificate, hostKey, password, id?}` | `{ok, id, name, warnings: [text]}`. Adds a server; with the `id` of one of the list, connects that one again. `409` if that machine is already there with another ID. If another machine takes the place of one of the list, it gets an `id` of its own, so look at the `id` of the answer: the old one is gone, with its queue. Takes up to a minute. The password is root's, used once and never stored |
+| `POST /api/servers/probe` `{url, port}` | `{url, host, port, certificate: {fingerprint, name, until}, hostKey, publicKey, command}`. Nothing is sent to the host; the person confirms both, and runs `command` there once, as root. It lets that key in for 20 minutes; here it is good for 15 |
+| `POST /api/servers` `{url, port, certificate, hostKey, publicKey, id?}` | `{ok, id, name, warnings: [text]}`. Adds a server; with the `id` of one of the list, connects that one again. `409` if that machine is already there with another ID. If another machine takes the place of one of the list, it gets an `id` of its own, so look at the `id` of the answer: the old one is gone, with its queue. Takes up to a minute. The key of the command is used once and taken out of the server; the one that stays can only talk to the program. `409` if the command was not run there yet: it can be tried again with the same key. `400` if that key is too old: start again with `probe` |
+| `DELETE /api/servers/:server` | `{ok, command}`. Its containers go on, and the console takes its key and its token out. `command` is what to run there by hand if it did not answer, or `null`. `409` while something is running or waiting there. The same machine gets its `id` back if it is added again |
 
 ## Apps
 
