@@ -82,8 +82,10 @@ export function NewAppPage({ servers = [], search = '', user, navigate, onNotify
     if (!serverId) return;
     setInspecting(true);
     setError('');
+    const mine = optsReqRef.current; // of this server
     try {
       const res = await api.get(`/api/servers/${encodeURIComponent(serverId)}/image?image=${encodeURIComponent(image.trim())}&tag=${encodeURIComponent(tag.trim())}`);
+      if (mine !== optsReqRef.current) return;
       setMeta(res);
       const shortName = image.trim().split('/').pop().replace(/[^a-z0-9-]/gi, '-').toLowerCase();
       if (!name) setName(shortName);
@@ -96,7 +98,7 @@ export function NewAppPage({ servers = [], search = '', user, navigate, onNotify
       if (firstPort) setHealthPort(String(firstPort).split('/')[0]);
       setStep(2);
     } catch (err) {
-      setError(err.message);
+      if (mine === optsReqRef.current) setError(err.message);
     } finally {
       setInspecting(false);
     }
