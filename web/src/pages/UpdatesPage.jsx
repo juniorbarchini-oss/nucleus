@@ -327,7 +327,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
 
           {showNucleusBusy && (
             <div className="mt-12">
-              <Banner tone="info" title="Update in progress">
+              <Banner tone="info" title="Operation in progress">
                 An operation is currently running on this container. Open it in Activity for progress.
               </Banner>
             </div>
