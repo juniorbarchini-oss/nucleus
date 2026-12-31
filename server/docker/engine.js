@@ -19,6 +19,7 @@ export function makeDockerEngine({ hosts, live, now = Date.now, patience = PATIE
 
   async function begin(host, verb, id, wanted) {
     const link = hosts.link(host);
+    live.claim(id, source(host));
     try {
       const { operation } = await link.ask(verb, [id], wanted);
       live.follow(operation, source(host));

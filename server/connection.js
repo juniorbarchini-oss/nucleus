@@ -70,12 +70,6 @@ export function makeConnections({ store }) {
   // Versions before 1.0.5 could also read Portainer: its key is not kept.
   if (store.read('portainer', null)) store.write('portainer', null);
   const all = new Map(store.read('servers', []).map((settings) => [settings.id, makeConnection(settings)]));
-  const save = (changed) => {
-    const list = [...all.values()].map((c) => c.settings()).filter((s) => s.id !== changed.id);
-    const at = [...all.keys()].indexOf(changed.id);
-    list.splice(at < 0 ? list.length : at, 0, changed);
-    store.write('servers', list);
-  };
 
   return {
     list: () => [...all.values()],
@@ -85,8 +79,10 @@ export function makeConnections({ store }) {
       const [certificate, hostKey] = await Promise.all([certificateOf(where.url), hostKeyOf(where.host, where.port)]);
       return { ...where, certificate, hostKey };
     },
-    // With the `id` of a server it is connected again; without one, it is a new server.
-    async connect(body) {
+    // With the `id` of a server it is connected again; without one, it is a new server. Another machine
+    // in the place of one gets an ID of its own: nothing asked for the old one, or known about it, is for the new one.
+    // `still()` fails if the change must not be done after all: getting there takes a while.
+    async connect(body, still = () => {}) {
       const where = place(body);
       if (body.id !== undefined && !(typeof body.id === 'string' && ID.test(body.id) && all.has(body.id))) throw new Problem(404, 'There is no such server.');
       const password = text(body.password, 'password');
@@ -98,12 +94,23 @@ export function makeConnections({ store }) {
       const trial = makePve({ url: where.url, token: made.token, fingerprint: certificate });
       try {
         const [nodes, permissions] = await Promise.all([trial.get('/nodes'), trial.get('/access/permissions')]);
-        const name = nodes.length === 1 ? nodes[0].node : where.host;
-        const id = body.id ?? newId(name, [...all.keys()]);
+        still();
+        const old = all.get(body.id);
+        const same = old?.settings().hostKey === hostKey;
+        const plain = nodes.length === 1 ? nodes[0].node : where.host;
+        // Two servers may say the same name, and a person has to tell them apart.
+        const name = [...all.values()].some((c) => c !== old && c.name() === plain) ? `${plain} (${where.host})` : plain;
+        const id = same ? body.id : newId(plain, [...all.keys()]);
         const settings = { id, ...where, name, certificate, hostKey, key: made.key, token: made.token };
-        save(settings);
-        if (all.has(id)) all.get(id).open(settings);
-        else all.set(id, makeConnection(settings));
+        store.write('servers', old ? [...all.values()].map((c) => (c === old ? settings : c.settings())) : [...[...all.values()].map((c) => c.settings()), settings]);
+        if (same) old.open(settings);
+        else {
+          all.set(id, makeConnection(settings));
+          if (old) {
+            all.delete(old.id);
+            old.close();
+          }
+        }
         const extra = extraPermissions(permissions);
         return { ok: true, id, name, warnings: extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [] };
       } finally {

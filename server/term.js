@@ -77,6 +77,7 @@ export function attachConsole(server, { auth, allowedHosts, proxmox, log, limit 
   };
 
   function bridge(page, req, user, id, vmid) {
+    const server = proxmox(id);
     let up = null;
     let ready = null; // when Proxmox accepted the ticket
     let over = false;
@@ -137,7 +138,7 @@ export function attachConsole(server, { auth, allowedHosts, proxmox, log, limit 
     });
     repeat(wait.session, () => {
       if (!isAdmin(req)) end('closed', 'Your session ended. Sign in again.');
-      else if (!proxmox(id)?.mayStay(vmid)) end('closed', 'Nucleus no longer manages this container.');
+      else if (!server || proxmox(id) !== server || !server.mayStay(vmid)) end('closed', 'Nucleus no longer manages this container.');
     });
     const deadline = setTimeout(() => end('error', 'Proxmox took too long to open the console.'), wait.connect);
     timers.push(deadline);
@@ -166,7 +167,6 @@ export function attachConsole(server, { auth, allowedHosts, proxmox, log, limit 
 
     (async () => {
       if (open.size > limit) throw new Problem(429, 'There are too many consoles open. Close one first.');
-      const server = proxmox(id);
       if (!server) throw new Problem(404, 'There is no such server.');
       const client = server.pve();
       const why = await server.mayOpen(vmid);

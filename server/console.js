@@ -12,20 +12,34 @@ import { within } from './limit.js';
 import { goodId, makeLive } from './live.js';
 import { makeProxmox, proxmoxRoutes } from './proxmox.js';
 import { makeUsage } from './usage.js';
-import { makeTags } from './tags.js';
 import { makeVersions, newerMinor } from './versions.js';
 import { makeProbe } from './docker/probe.js';
 import { IMAGE, makeVersionCheck } from './version.js';
 import { makeStorage, ofDocker, ofProxmox } from './storage.js';
 
+const BUSY = 'An operation is running or waiting on the current server. Try again when it ends.';
 const BACKLOG = 4 << 20; // a page that stops reading is cut; it reconnects by itself
 export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {} }) {
   const connections = makeConnections({ store });
   const servers = new Map(); // ID -> all about that Proxmox server
   const every = () => [...servers.values()];
-  // The registries are read through a Proxmox server: one that answers, if there is any.
-  const reader = () => every().find((s) => s.apps.connected()) ?? every()[0];
-  const tags = makeTags({ link: () => reader()?.link() });
+  // The versions of the Docker apps are read through a Proxmox server: another one is tried if it cannot.
+  const readers = () => every().sort((a, b) => b.apps.connected() - a.apps.connected());
+  const none = () => { throw new Problem(503, 'No Proxmox server is connected.'); };
+  const tags = {
+    async read(image) {
+      const list = readers();
+      for (const s of list.slice(0, -1)) {
+        try {
+          return await s.tags.read(image);
+        } catch (e) {
+          if (e.status !== 503) throw e;
+        }
+      }
+      return (list.at(-1) ?? none()).tags.read(image);
+    },
+    list: async (image) => (readers()[0] ?? none()).tags.list(image),
+  };
   const dockerHosts = makeDockerHosts({ store, ...docker.hosts });
   const probe = makeProbe(dockerHosts);
   const dockerVersions = makeVersions({
@@ -55,8 +69,13 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   });
   const usage = makeUsage({
     docker: () => dockerApps.usage(),
-    servers: () => every().map((s) => s.name()),
-    oci: async () => (await Promise.all(every().map(async (s) => (await s.apps.overview()).apps.filter((a) => a.status === 'running').map((a) => ({ name: a.name, where: s.name(), memory: a.memory.used }))))).flat(),
+    oci: () => Promise.all(every().map(async (s) => {
+      const { apps, sources } = await s.apps.overview();
+      return {
+        name: s.name(), error: [sources.proxmox, sources.host].find((source) => source.error && !source.late)?.error ?? null,
+        apps: apps.filter((a) => a.status === 'running').map((a) => ({ name: a.name, memory: a.memory.used })),
+      };
+    })),
   });
 
   const releases = makeVersionCheck({ store, ...release });
@@ -135,16 +154,20 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   async function connect(body) {
     if (connecting) throw new Problem(409, 'Another connection is being prepared.');
     const old = connections.get(body.id)?.server();
-    const moving = !!old && old.hostKey !== body.hostKey;
-    if (moving && live.busy(old.id)) throw new Problem(409, 'An operation is running or waiting on the current server. Try again when it ends.');
+    const moving = !!old && old.hostKey !== body.hostKey; // another machine in its place
+    if (moving && live.busy(old.id)) throw new Problem(409, BUSY);
     connecting = true;
     let made;
     try {
-      made = await connections.connect(body);
+      made = await connections.connect(body, () => { if (moving && live.busy(old.id)) throw new Problem(409, BUSY); });
     } finally {
       connecting = false;
     }
-    if (moving) live.forget(made.id);
+    if (old && made.id !== old.id) {
+      servers.delete(old.id);
+      live.forget(old.id);
+      store.write(`versions-${old.id}`, {});
+    }
     adopt(connections.get(made.id)).apps.forget();
     storage.changed(`proxmox/${made.id}`);
     live.resume([made.id]);
@@ -191,7 +214,9 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const ofServer = async (s) => {
       if (!everything && body.server !== s.id) return [];
       await s.apps.overview();
-      return s.lookUp(s.apps.listed().filter((a) => body.vmid === undefined || a.vmid === Number(body.vmid)));
+      const answers = await s.lookUp(s.apps.listed().filter((a) => body.vmid === undefined || a.vmid === Number(body.vmid)));
+      show(); // the others may take longer
+      return answers;
     };
     const ofDocker = async () => {
       if (!everything && body.host === undefined) return [];

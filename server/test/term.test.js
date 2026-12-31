@@ -61,7 +61,8 @@ async function setup(t, { proxmox = {}, client, mayOpen = () => null, mayStay = 
   t.after(() => pve.close());
   const lines = [];
   const used = client ? client(pve) : pve;
-  const consoles = attachConsole(web.app.server, { auth: web.auth, allowedHosts: ['console.lan'], log: (line) => lines.push(line), ...options, proxmox: (id) => (id === 'pve1' ? { pve: () => used, mayOpen, mayStay } : null) });
+  const pve1 = { pve: () => used, mayOpen, mayStay };
+  const consoles = attachConsole(web.app.server, { auth: web.auth, allowedHosts: ['console.lan'], log: (line) => lines.push(line), ...options, proxmox: (id) => (id === 'pve1' ? pve1 : null) });
   t.after(() => consoles.close());
 
   const host = web.base.slice('http://'.length);
