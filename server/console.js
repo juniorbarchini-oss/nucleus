@@ -221,7 +221,9 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const ofDocker = async () => {
       if (!everything && body.host === undefined) return [];
       await dockerApps.overview();
-      return dockerVersions.check(dockerApps.checkable().filter((a) => everything || (a.host === body.host && (body.name === undefined || a.name === body.name))));
+      const answers = await dockerVersions.check(dockerApps.checkable().filter((a) => everything || (a.host === body.host && (body.name === undefined || a.name === body.name))));
+      show();
+      return answers;
     };
     const checked = (await Promise.all([...every().map(ofServer), ofDocker()])).flat();
     show();

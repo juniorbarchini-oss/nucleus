@@ -378,17 +378,21 @@ test('another machine in the place of a server takes nothing of the old one', as
   const { body } = await c.api('GET', '/api/overview');
   assert.deepEqual([body.servers.map((s) => s.id), body.apps.map((a) => [a.server, a.update, a.checkedAt])], [['pve1-2'], [['pve1-2', null, null]]]);
   assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 404);
+  const third = await machine(t, folder(t));
+  assert.equal((await join(c, third.place, { id: 'pve1-2' })).body.id, 'pve1-3', 'an ID is not used again');
 });
 
 test('two servers with the same name are told apart, and Usage says which one is off', async (t) => {
   const c = await withServer(t);
   const other = await machine(t, folder(t));
   assert.deepEqual((await join(c, other.place)).body, { ok: true, id: 'pve1-2', name: 'pve1 (127.0.0.1)', warnings: [] });
+  const third = await machine(t, folder(t));
+  assert.equal((await join(c, third.place)).body.name, 'pve1 (127.0.0.1, 2)');
   await c.api('GET', '/api/usage');
   await other.pve.close();
   await other.ssh.close();
   await new Promise((done) => setTimeout(done, 4100));
   const { body } = await c.api('GET', '/api/usage');
-  assert.deepEqual(body.groups.map((g) => g.where), ['pve1', 'pve1 (127.0.0.1)']);
-  assert.deepEqual(body.sources.map((s) => [s.name, s.error === null]), [['pve1', true], ['pve1 (127.0.0.1)', false]]);
+  assert.deepEqual(body.groups.map((g) => g.where), ['pve1', 'pve1 (127.0.0.1)', 'pve1 (127.0.0.1, 2)']);
+  assert.deepEqual(body.sources.map((s) => s.error === null), [true, false, true]);
 });
