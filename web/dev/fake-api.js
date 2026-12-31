@@ -94,6 +94,7 @@ function initialApps() {
   return [
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 202,
       uid: 'uid-202-vaultwarden',
       name: 'vaultwarden',
@@ -129,6 +130,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 304,
       uid: 'uid-304-router-acs',
       name: 'router-acs',
@@ -166,6 +168,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 905,
       uid: 'uid-905-pihole2',
       name: 'pihole2',
@@ -201,6 +204,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 9901,
       uid: 'uid-9901-beszel',
       name: 'oci-lab-beszel',
@@ -237,6 +241,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 9904,
       uid: 'uid-9904-custom',
       name: 'oci-custom-demo',
@@ -272,6 +277,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 9905,
       uid: 'uid-9905-stopped',
       name: 'oci-stopped-demo',
@@ -307,6 +313,7 @@ function initialApps() {
     },
     {
       kind: 'oci',
+      server: 'pve1',
       vmid: 9912,
       uid: null,
       name: 'oci-unmanaged-demo',
@@ -419,9 +426,10 @@ const users = [
   { name: 'viewer', role: 'viewer', twoFactor: false, created: '2026-12-21T15:30:00Z', lastSeen: '2026-12-22T20:10:00Z' },
 ];
 
-let serverCfg = SCENARIO.startsWith('setup')
-  ? null
-  : {
+let serversCfg = SCENARIO.startsWith('setup')
+  ? []
+  : [{
+      id: 'pve1',
       name: 'pve1',
       url: 'https://192.0.2.5:8006',
       host: '192.0.2.5',
@@ -430,7 +438,7 @@ let serverCfg = SCENARIO.startsWith('setup')
       hostKey: 'SHA256:k9xM3pQ8rT2vW5yZ1aB4cD7eF0gH3jK6lM9nP2qR5sT',
       connected: SCENARIO !== 'stale-host',
       only: '9901, 9900-9949',
-    };
+    }];
 
 const sessions = new Map();
 const pendingTotp = new Map();
@@ -445,6 +453,7 @@ const operations = [
   {
     id: 'n1j5t8r3k2',
     kind: 'update',
+    server: 'pve1',
     vmid: 9901,
     name: 'oci-lab-beszel',
     tag: '0.21.1',
@@ -463,6 +472,7 @@ const operations = [
   {
     id: 'b8n3v7q2w5',
     kind: 'update',
+    server: 'pve1',
     vmid: 202,
     name: 'vaultwarden',
     tag: '1.32.5',
@@ -481,6 +491,7 @@ const operations = [
   {
     id: 'w3c7y5h9u2',
     kind: 'update',
+    server: 'pve1',
     vmid: 304,
     name: 'router-acs',
     tag: '0.9.4',
@@ -503,6 +514,7 @@ const operations = [
   {
     id: 'd4m8k2p9r1',
     kind: 'delete',
+    server: 'pve1',
     vmid: 9910,
     name: 'oci-old-test',
     tag: null,
@@ -602,34 +614,41 @@ function dockerPart() {
 
 function getOverview() {
   const { docker, sources } = dockerPart();
-  if (SCENARIO === 'only-docker') return { at: nowIso(), server: null, host: null, apps: [], docker, sources: { proxmox: { asOf: null, error: null }, host: { asOf: null, error: null }, docker: sources }, queue: [] };
+  if (SCENARIO === 'only-docker') return { at: nowIso(), servers: [], apps: [], docker, sources: { proxmox: {}, docker: sources }, queue: [] };
   const seen = getProxmox();
   return { ...seen, at: nowIso(), docker, sources: { ...seen.sources, docker: sources } };
 }
 
 function getProxmox() {
   return {
-    server: { name: 'pve1', version: '9.3.1', uptime: 3654480 },
-    host: {
-      cpu: 0.14,
-      cores: 8,
-      load: [0.78, 0.64, 0.59],
-      memory: { used: Math.round(29.7 * GiB), total: Math.round(62.5 * GiB) },
-      storages: [
-        { name: 'hdd1', type: 'dir', used: Math.round(0.35 * 1.8 * TiB), total: Math.round(1.8 * TiB) },
-        { name: 'hdd2', type: 'lvmthin', used: Math.round(0.005 * 1.8 * TiB), total: Math.round(1.8 * TiB) },
-        { name: 'ssd2', type: 'dir', used: Math.round(0.15 * 434 * GiB), total: 434 * GiB },
-        { name: 'local-lvm', type: 'lvmthin', used: Math.round(0.07 * 320 * GiB), total: 320 * GiB },
-        { name: 'local', type: 'dir', used: Math.round(0.21 * 94 * GiB), total: 94 * GiB },
-      ],
-    },
+    servers: serversCfg.map((s) => ({
+      id: s.id,
+      name: s.name,
+      version: '9.3.1',
+      uptime: 3654480,
+      host: {
+        cpu: 0.14,
+        cores: 8,
+        load: [0.78, 0.64, 0.59],
+        memory: { used: Math.round(29.7 * GiB), total: Math.round(62.5 * GiB) },
+        storages: [
+          { name: 'hdd1', type: 'dir', used: Math.round(0.35 * 1.8 * TiB), total: Math.round(1.8 * TiB) },
+          { name: 'hdd2', type: 'lvmthin', used: Math.round(0.005 * 1.8 * TiB), total: Math.round(1.8 * TiB) },
+          { name: 'ssd2', type: 'dir', used: Math.round(0.15 * 434 * GiB), total: 434 * GiB },
+          { name: 'local-lvm', type: 'lvmthin', used: Math.round(0.07 * 320 * GiB), total: 320 * GiB },
+          { name: 'local', type: 'dir', used: Math.round(0.21 * 94 * GiB), total: 94 * GiB },
+        ],
+      },
+    })),
     apps: apps.map((a) => {
       const { mac, bridge, gateway, health, ephemeral, backup_storage, ...summary } = a;
       return SCENARIO === 'stale-host' && summary.listed ? { ...summary, disks: null } : summary;
     }),
     sources: {
-      proxmox: { asOf: '2026-12-23T22:20:00Z', error: SCENARIO === 'stale-proxmox' ? 'Proxmox API timed out after 5s.' : null },
-      host: { asOf: '2026-12-23T22:18:10Z', error: SCENARIO === 'stale-host' ? 'SSH host key verification failed or host is unreachable.' : null },
+      proxmox: Object.fromEntries(serversCfg.map((s) => [s.id, {
+        proxmox: { asOf: '2026-12-23T22:20:00Z', error: SCENARIO === 'stale-proxmox' ? 'Proxmox API timed out after 5s.' : null, late: false },
+        host: { asOf: '2026-12-23T22:18:10Z', error: SCENARIO === 'stale-host' ? 'SSH host key verification failed or host is unreachable.' : null, late: false },
+      }])),
     },
     queue,
   };
@@ -652,12 +671,13 @@ function pushOpEvent(op, step, kind, text) {
   broadcast('log', { operation: op.id, event: ev });
 }
 
-function startSimulatedOp({ id, kind, vmid, name, tag, finalOutcome, onDone }) {
+function startSimulatedOp({ id, kind, server = 'pve1', vmid, name, tag, finalOutcome, onDone }) {
   const steps = STEPS[kind] || STEPS.update;
-  const app = apps.find((a) => a.vmid === vmid);
+  const app = apps.find((a) => a.server === server && a.vmid === vmid);
   const op = {
     id,
     kind,
+    server,
     vmid,
     name,
     tag: kind === 'delete' ? null : (tag || 'latest'),
@@ -752,14 +772,15 @@ function startSimulatedOp({ id, kind, vmid, name, tag, finalOutcome, onDone }) {
 
 if (SCENARIO === 'live-update') {
   queue = [
-    { id: 'demo9901up', vmid: 9901, name: 'oci-lab-beszel', tag: '0.21.2', state: 'running' },
-    { id: 'wait0002up', vmid: 202, name: 'vaultwarden', tag: '1.32.8', state: 'waiting' },
-    { id: 'refu0003up', vmid: 304, name: 'router-acs', tag: '0.10.0', state: 'refused', error: 'Mount mp0 has backup=0.' },
-    { id: 'skip0004up', vmid: 905, name: 'pihole2', tag: '2026.02.1', state: 'skipped' },
+    { id: 'demo9901up', server: 'pve1', vmid: 9901, name: 'oci-lab-beszel', tag: '0.21.2', state: 'running' },
+    { id: 'wait0002up', server: 'pve1', vmid: 202, name: 'vaultwarden', tag: '1.32.8', state: 'waiting' },
+    { id: 'refu0003up', server: 'pve1', vmid: 304, name: 'router-acs', tag: '0.10.0', state: 'refused', error: 'Mount mp0 has backup=0.' },
+    { id: 'skip0004up', server: 'pve1', vmid: 905, name: 'pihole2', tag: '2026.02.1', state: 'skipped' },
   ];
   const op = {
     id: 'demo9901up',
     kind: 'update',
+    server: 'pve1',
     vmid: 9901,
     name: 'oci-lab-beszel',
     tag: '0.21.2',
@@ -790,6 +811,7 @@ if (SCENARIO === 'burst-200') {
   operations.unshift({
     id: 'burst200op',
     kind: 'update',
+    server: 'pve1',
     vmid: 9901,
     name: 'oci-lab-beszel',
     tag: '0.21.2',
@@ -858,7 +880,7 @@ const server = http.createServer(async (req, res) => {
           setup: !setupDone,
           setupOpen: !setupDone,
           user,
-          server: user && serverCfg && SCENARIO !== 'only-docker' ? { name: serverCfg.name || 'pve1', connected: Boolean(serverCfg.connected) } : null,
+          servers: user && SCENARIO !== 'only-docker' ? serversCfg.map((s) => ({ id: s.id, name: s.name || s.id, connected: Boolean(s.connected) })) : [],
           docker: user ? dockerHosts.length : 0,
           secure: SCENARIO !== 'setup-insecure',
         });
@@ -959,26 +981,32 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (p === '/api/server') {
+      if (p === '/api/servers') {
         requireAdmin();
-        if (m === 'GET') return send(res, 200, serverCfg);
+        if (m === 'GET') return send(res, 200, serversCfg);
         if (m === 'POST') {
           const body = await readBody(req);
           if (!body.password) return send(res, 400, { error: 'Root password is required once.' });
-          serverCfg = {
-            name: 'pve1',
+          const host = new URL(body.url).hostname;
+          const existing = body.id ? serversCfg.find((s) => s.id === body.id) : null;
+          const id = existing?.id || body.id || `pve${serversCfg.length + 1}`;
+          const next = {
+            id,
+            name: existing?.name || id,
             url: body.url,
-            host: new URL(body.url).hostname,
+            host,
             port: Number(body.port || 22),
             certificate: body.certificate,
             hostKey: body.hostKey,
             connected: true,
-            only: '9901, 9900-9949',
+            only: existing?.only || '9901, 9900-9949',
           };
-          return send(res, 200, { ok: true, name: 'pve1', warnings: [] });
+          if (existing) Object.assign(existing, next);
+          else serversCfg.push(next);
+          return send(res, 200, { ok: true, id: next.id, name: next.name, warnings: [] });
         }
       }
-      if (m === 'POST' && p === '/api/server/probe') {
+      if (m === 'POST' && p === '/api/servers/probe') {
         requireAdmin();
         const body = await readBody(req);
         let host = '192.0.2.5';
@@ -1147,23 +1175,31 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, {
           current: '1.0.0', enabled: true, everyHours: 12, latest: '1.0.1', available: true, notes: '- An example of what is new.',
           url: 'https://github.com/juniorbarchini-oss/nucleus/releases', checkedAt: new Date().toISOString(), error: null,
-          program: { version: '1.0.0', state: 'current', error: null }, self: null,
+          programs: Object.fromEntries(serversCfg.map((s) => [s.id, { version: '1.0.0', state: 'current', error: null }])), self: null,
         });
       }
 
       if (m === 'POST' && p === '/api/versions/check') {
         requireAdmin();
-        return send(res, 200, { checked: apps.filter((a) => a.listed && a.image).map((a) => ({ vmid: a.vmid, error: a.vmid === 304 ? 'Private registry requires staged archive.' : null })) });
+        const body = await readBody(req);
+        if (body.vmid != null && !body.server) return send(res, 400, { error: 'A server is required with vmid.' });
+        return send(res, 200, {
+          checked: apps
+            .filter((a) => a.listed && a.image && (!body.server || a.server === body.server) && (body.vmid == null || a.vmid === Number(body.vmid)))
+            .map((a) => ({ server: a.server, vmid: a.vmid, error: a.vmid === 304 ? 'Private registry requires staged archive.' : null })),
+        });
       }
 
-      if (m === 'GET' && p === '/api/candidates') {
+      const srvCandMatch = p.match(/^\/api\/servers\/([^/]+)\/candidates$/);
+      if (m === 'GET' && srvCandMatch) {
         requireAdmin();
+        const serverId = decodeURIComponent(srvCandMatch[1]);
         const unmanaged = apps
-          .filter((a) => !a.listed)
+          .filter((a) => a.server === serverId && !a.listed)
           .map((a) => ({ vmid: a.vmid, name: a.name, ip: a.ip, data_paths: ['/data'], allowed: a.allowed }));
         return send(res, 200, {
           candidates: [
-            ...importCases.filter((c) => !apps.some((a) => a.vmid === c.vmid))
+            ...importCases.filter((c) => !apps.some((a) => a.server === serverId && a.vmid === c.vmid))
               .map((c) => ({ vmid: c.vmid, name: c.name, ip: c.ip, data_paths: ['/data'], allowed: true })),
             ...unmanaged,
             { vmid: 205, name: 'legacy-oci-app', ip: '192.0.2.205', data_paths: ['/config'], allowed: false },
@@ -1171,11 +1207,12 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const candidateMatch = p.match(/^\/api\/candidates\/(\d+)$/);
+      const candidateMatch = p.match(/^\/api\/servers\/([^/]+)\/candidates\/(\d+)$/);
       if (m === 'GET' && candidateMatch) {
         requireAdmin();
-        const vmid = Number(candidateMatch[1]);
-        const app = apps.find((a) => a.vmid === vmid && !a.listed && a.allowed);
+        const serverId = decodeURIComponent(candidateMatch[1]);
+        const vmid = Number(candidateMatch[2]);
+        const app = apps.find((a) => a.server === serverId && a.vmid === vmid && !a.listed && a.allowed);
         const found = importCases.find((c) => c.vmid === vmid)
           || (app && { vmid, name: app.name, ip: app.ip, running: app.status === 'running', images: [], tags: [] });
         if (!found) return send(res, 404, { error: `Container ${vmid} cannot be managed by Nucleus on this host.` });
@@ -1183,10 +1220,10 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, identify(found, url.searchParams.get('image'), url.searchParams.get('tag')));
       }
 
-      const versionMatch = p.match(/^\/api\/candidates\/(\d+)\/version$/);
+      const versionMatch = p.match(/^\/api\/servers\/([^/]+)\/candidates\/(\d+)\/version$/);
       if (m === 'GET' && versionMatch) {
         requireAdmin();
-        const found = importCases.find((c) => c.vmid === Number(versionMatch[1]));
+        const found = importCases.find((c) => c.vmid === Number(versionMatch[2]));
         const image = url.searchParams.get('image');
         await new Promise((r) => setTimeout(r, 3000));
         if (found?.search === 'fail') return send(res, 502, { error: 'It takes too long to compare the files.' });
@@ -1197,10 +1234,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       // Which version it really runs: the proven one, or the second of the list. The last one cannot be compared.
-      const compareMatch = p.match(/^\/api\/candidates\/(\d+)\/compare$/);
+      const compareMatch = p.match(/^\/api\/servers\/([^/]+)\/candidates\/(\d+)\/compare$/);
       if (m === 'GET' && compareMatch) {
         requireAdmin();
-        const found = importCases.find((c) => c.vmid === Number(compareMatch[1]));
+        const found = importCases.find((c) => c.vmid === Number(compareMatch[2]));
         const [image, digest] = ['image', 'digest'].map((k) => url.searchParams.get(k));
         await new Promise((r) => setTimeout(r, 1200));
         const tag = found?.tags.find((t) => identify(found, image, t).digest === digest);
@@ -1219,7 +1256,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { images: hubImages.filter((i) => i.name.includes(q)) });
       }
 
-      if (m === 'GET' && p === '/api/image') {
+      if (m === 'GET' && /^\/api\/servers\/[^/]+\/image$/.test(p)) {
         requireAdmin();
         const image = url.searchParams.get('image') || 'docker.io/louislam/uptime-kuma';
         const tag = url.searchParams.get('tag') || '1.23.16';
@@ -1237,7 +1274,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      if (m === 'GET' && p === '/api/options') {
+      if (m === 'GET' && /^\/api\/servers\/[^/]+\/options$/.test(p)) {
         requireAdmin();
         return send(res, 200, {
           storages: [
@@ -1253,20 +1290,22 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      if (m === 'POST' && p === '/api/apps') {
+      const srvAppsMatch = p.match(/^\/api\/servers\/([^/]+)\/apps$/);
+      if (m === 'POST' && srvAppsMatch) {
         requireAdmin();
+        const serverId = decodeURIComponent(srvAppsMatch[1]);
         const body = await readBody(req);
-        const op = startSimulatedOp({ id: body.id, kind: 'create', vmid: Number(body.vmid), name: body.name, tag: body.tag });
+        const op = startSimulatedOp({ id: body.id, kind: 'create', server: serverId, vmid: Number(body.vmid), name: body.name, tag: body.tag });
         return send(res, 200, { operation: op.id });
       }
 
-        if (m === 'POST' && p === '/api/queue') {
+      if (m === 'POST' && p === '/api/queue') {
         requireAdmin();
         const body = await readBody(req);
         for (const item of body.items || []) {
-          const app = apps.find((a) => a.vmid === Number(item.vmid));
+          const app = apps.find((a) => a.server === item.server && a.vmid === Number(item.vmid));
           if (!app) continue;
-          queue.push({ id: item.id, vmid: app.vmid, name: app.name, tag: item.tag, state: 'waiting' });
+          queue.push({ id: item.id, server: app.server, vmid: app.vmid, name: app.name, tag: item.tag, state: 'waiting' });
         }
         const first = queue.find((q) => q.state === 'waiting');
         if (first && !queue.some((q) => q.state === 'running')) {
@@ -1274,6 +1313,7 @@ const server = http.createServer(async (req, res) => {
           startSimulatedOp({
             id: first.id,
             kind: 'update',
+            server: first.server,
             vmid: first.vmid,
             name: first.name,
             tag: first.tag,
@@ -1294,7 +1334,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (m === 'GET' && p === '/api/operations') {
-        return send(res, 200, { operations: operations.map(publicOp) });
+        return send(res, 200, { operations: operations.map(publicOp), sources: { proxmox: {}, docker: {} } });
       }
       const opMatch = p.match(/^\/api\/operations\/([^/]+)$/);
       if (m === 'GET' && opMatch) {
@@ -1304,17 +1344,18 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ...publicOp(op), events: op.events.filter((e) => e.n >= from) });
       }
 
-      const appMatch = p.match(/^\/api\/apps\/(\d+)(?:\/(.*))?$/);
+      const appMatch = p.match(/^\/api\/servers\/([^/]+)\/apps\/(\d+)(?:\/(.*))?$/);
       if (appMatch) {
-        const vmid = Number(appMatch[1]);
-        const sub = appMatch[2] || '';
+        const serverId = decodeURIComponent(appMatch[1]);
+        const vmid = Number(appMatch[2]);
+        const sub = appMatch[3] || '';
         const importCase = importCases.find((c) => c.vmid === vmid);
-        if (sub === 'enroll' && m === 'POST' && importCase && !apps.some((a) => a.vmid === vmid)) {
+        if (sub === 'enroll' && m === 'POST' && importCase && !apps.some((a) => a.server === serverId && a.vmid === vmid)) {
           const model = initialApps().find((a) => !a.listed);
-          if (model) apps.push({ ...model, vmid, name: importCase.name, ip: importCase.ip, status: importCase.running ? 'running' : 'stopped' });
+          if (model) apps.push({ ...model, server: serverId, vmid, name: importCase.name, ip: importCase.ip, status: importCase.running ? 'running' : 'stopped' });
         }
-        const app = apps.find((a) => a.vmid === vmid);
-        if (!app && sub !== 'enroll') return send(res, 404, { error: `Container ${vmid} not found.` });
+        const app = apps.find((a) => a.server === serverId && a.vmid === vmid);
+        if (!app && sub !== 'enroll') return send(res, 404, { error: `Container ${vmid} not found on ${serverId}.` });
 
         if (!sub && m === 'GET') {
           if (user.role !== 'admin') return send(res, 200, { ...app, health: null });
@@ -1365,7 +1406,7 @@ const server = http.createServer(async (req, res) => {
           if (isNoImage) return send(res, 409, { error: 'This app was added without an image, so it cannot be rolled back here.' });
           const body = await readBody(req);
           if (body.confirm !== app.name) return send(res, 409, { error: 'Typed container name does not match.' });
-          const op = startSimulatedOp({ id: body.id, kind: 'rollback', vmid: app.vmid, name: app.name, tag: body.volid });
+          const op = startSimulatedOp({ id: body.id, kind: 'rollback', server: app.server, vmid: app.vmid, name: app.name, tag: body.volid });
           return send(res, 200, { operation: op.id });
         }
         if (sub === 'delete' && m === 'POST') {
@@ -1374,7 +1415,7 @@ const server = http.createServer(async (req, res) => {
           if (body.confirm !== app.name) return send(res, 400, { error: `Type the name of the app, ${app.name}, to delete it.` });
           if ((body.uid ?? null) !== (app.uid ?? null)) return send(res, 409, { error: 'This number now belongs to another app. Load the page again.' });
           if (app.status === 'running') return send(res, 409, { error: `Turn ${app.name} off before deleting it.` });
-          const op = startSimulatedOp({ id: body.id, kind: 'delete', vmid: app.vmid, name: app.name, tag: null });
+          const op = startSimulatedOp({ id: body.id, kind: 'delete', server: app.server, vmid: app.vmid, name: app.name, tag: null });
           return send(res, 200, { operation: op.id });
         }
         if (sub === 'variables' && m === 'GET') {
@@ -1391,7 +1432,7 @@ const server = http.createServer(async (req, res) => {
           for (const k of body.remove || []) delete cur.env[k];
           Object.assign(cur.env, body.set || {});
           cur.revision = `rev-${Date.now()}`;
-          const op = startSimulatedOp({ id: body.id, kind: 'variables', vmid: app.vmid, name: app.name, tag: app.tag });
+          const op = startSimulatedOp({ id: body.id, kind: 'variables', server: app.server, vmid: app.vmid, name: app.name, tag: app.tag });
           return send(res, 200, { operation: op.id });
         }
         if (sub === 'enroll' && m === 'POST') {
@@ -1476,7 +1517,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Zero-dependency RFC 6455 WebSocket handler for GET /api/apps/:vmid/console
+// Zero-dependency RFC 6455 WebSocket handler for GET /api/servers/:server/apps/:vmid/console
 function encodeWsFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
   let header;
@@ -1498,7 +1539,7 @@ function encodeWsFrame(opcode, payloadBuf) {
 
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
-  const match = url.pathname.match(/^\/api\/apps\/(\d+)\/console$/);
+  const match = url.pathname.match(/^\/api\/servers\/([^/]+)\/apps\/(\d+)\/console$/);
   if (!match) return socket.destroy();
   const key = req.headers['sec-websocket-key'];
   if (!key) return socket.destroy();
@@ -1510,8 +1551,9 @@ server.on('upgrade', (req, socket) => {
     `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
 
-  const vmid = match[1];
-  const app = apps.find((a) => String(a.vmid) === vmid);
+  const serverId = decodeURIComponent(match[1]);
+  const vmid = match[2];
+  const app = apps.find((a) => a.server === serverId && String(a.vmid) === vmid);
   const name = app?.name || `ct-${vmid}`;
   const sendText = (obj) => socket.write(encodeWsFrame(0x1, Buffer.from(JSON.stringify(obj))));
   const sendBin = (str) => socket.write(encodeWsFrame(0x2, Buffer.from(str, 'utf8')));

@@ -51,10 +51,41 @@ export function matchRoute(pathname) {
   if (clean === '/setup') return { page: 'setup' };
   if (clean === '/login') return { page: 'login' };
 
-  // Canonical server routes keyed by kind: /servers/proxmox and /servers/docker/:host
-  if (clean === '/servers/proxmox') return { page: 'server', id: 'proxmox' };
-  const pveSub = clean.match(/^\/servers\/proxmox\/(storage|apps|activity)$/);
-  if (pveSub) return { page: pveSub[1], id: 'proxmox' };
+  // Canonical Proxmox server routes: /servers/proxmox/:server and subpages
+  const pveAppReview = clean.match(/^\/servers\/proxmox\/([^/]+)\/apps\/(\d+)\/review$/);
+  if (pveAppReview) {
+    const server = safeDecode(pveAppReview[1]);
+    if (server) return { page: 'review', server, vmid: Number(pveAppReview[2]) };
+    return { page: 'notfound' };
+  }
+  const pveApp = clean.match(/^\/servers\/proxmox\/([^/]+)\/apps\/(\d+)$/);
+  if (pveApp) {
+    const server = safeDecode(pveApp[1]);
+    if (server) return { page: 'detail', server, vmid: Number(pveApp[2]) };
+    return { page: 'notfound' };
+  }
+  const pveSub = clean.match(/^\/servers\/proxmox\/([^/]+)\/(storage|apps|activity)$/);
+  if (pveSub) {
+    const server = safeDecode(pveSub[1]);
+    if (server && !['storage', 'apps', 'activity'].includes(server)) {
+      return { page: pveSub[2], id: `proxmox/${server}`, server };
+    }
+    return { page: 'notfound' };
+  }
+  const pveSrv = clean.match(/^\/servers\/proxmox\/([^/]+)$/);
+  if (pveSrv) {
+    const server = safeDecode(pveSrv[1]);
+    if (server) {
+      if (['storage', 'apps', 'activity'].includes(server)) {
+        return { page: server, legacy: true, sub: server };
+      }
+      return { page: 'server', id: `proxmox/${server}`, server };
+    }
+    return { page: 'notfound' };
+  }
+
+  // Legacy single-Proxmox routes: resolved in App.jsx only when exactly one Proxmox server exists.
+  if (clean === '/servers/proxmox') return { page: 'server', legacy: true, sub: null };
 
   const dockerStack = clean.match(/^\/servers\/docker\/([^/]+)\/stacks\/([^/]+)$/);
   if (dockerStack) {
@@ -82,10 +113,10 @@ export function matchRoute(pathname) {
   }
 
   const review = clean.match(/^\/apps\/(\d+)\/review$/);
-  if (review) return { page: 'review', vmid: Number(review[1]) };
+  if (review) return { page: 'review', legacy: true, vmid: Number(review[1]) };
 
   const app = clean.match(/^\/apps\/(\d+)$/);
-  if (app) return { page: 'detail', vmid: Number(app[1]) };
+  if (app) return { page: 'detail', legacy: true, vmid: Number(app[1]) };
 
   const dockerReview = clean.match(/^\/docker\/([a-z][a-z0-9-]*)\/([A-Za-z0-9][\w.-]*)\/review$/);
   if (dockerReview) return { page: 'docker-review', host: dockerReview[1], name: dockerReview[2] };
@@ -97,4 +128,16 @@ export function matchRoute(pathname) {
   if (op) return { page: 'operation', id: op[1] };
 
   return { page: 'notfound' };
+}
+
+// Redirect legacy single-Proxmox URLs only when there is exactly one Proxmox server;
+// otherwise send to Home rather than guessing which server the user meant.
+export function resolveLegacyRoute(route, servers = []) {
+  if (!route?.legacy) return null;
+  if (!Array.isArray(servers) || servers.length !== 1 || !servers[0]?.id) return '/';
+  const server = encodeURIComponent(servers[0].id);
+  if (route.page === 'detail') return `/servers/proxmox/${server}/apps/${route.vmid}`;
+  if (route.page === 'review') return `/servers/proxmox/${server}/apps/${route.vmid}/review`;
+  if (route.sub) return `/servers/proxmox/${server}/${route.sub}`;
+  return `/servers/proxmox/${server}`;
 }

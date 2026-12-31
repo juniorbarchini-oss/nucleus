@@ -1,6 +1,6 @@
 // Server identity helpers. Colors and icons are derived purely from server kind and order,
 // never from hardcoded hostnames.
-// Internal and route identity always includes server kind: `proxmox` or `docker/<name>`,
+// Internal and route identity always includes server kind and ID: `proxmox/<id>` or `docker/<name>`,
 // matching the Storage API contract (docs/api.md).
 import { DASH, fmtBytes, fmtCpu, isNum, pctOf, pctTone } from './format.js';
 import { byHand, canUpdate } from './hosts.js';
@@ -28,8 +28,7 @@ export function effectiveSourceState(src, nowMs = Date.now()) {
 export function nextSlowExpiryMs(overview, nowMs = Date.now()) {
   if (!overview?.sources) return null;
   const candidates = [
-    overview.sources.proxmox,
-    overview.sources.host,
+    ...Object.values(overview.sources.proxmox || {}).flatMap((src) => [src?.proxmox, src?.host]),
     ...Object.values(overview.sources.docker || {}),
   ];
   let earliest = null;
@@ -80,23 +79,54 @@ export function barSegmentSeparators(segments, colorMap) {
   return sep;
 }
 
-export function storageIdOf(kind, name) {
-  return kind === 'oci' || kind === 'proxmox' ? 'proxmox' : `docker/${name}`;
+export function storageIdOf(kind, id) {
+  if (kind === 'oci' || kind === 'proxmox') {
+    const clean = typeof id === 'string' && id.startsWith('proxmox/') ? id.slice(8) : id;
+    return clean ? `proxmox/${clean}` : 'proxmox';
+  }
+  const clean = typeof id === 'string' && id.startsWith('docker/') ? id.slice(7) : id;
+  return `docker/${clean}`;
+}
+
+export function proxmoxIdFromStorageId(id) {
+  if (typeof id === 'string' && id.startsWith('proxmox/')) return id.slice(8) || null;
+  return null;
+}
+
+export function ociAppKey(server, vmid) {
+  return `oci/${server}/${vmid}`;
+}
+
+export function ociAppPath(server, vmid) {
+  return `/servers/proxmox/${encodeURIComponent(server)}/apps/${encodeURIComponent(vmid)}`;
+}
+
+export function ociReviewPath(server, vmid) {
+  return `/servers/proxmox/${encodeURIComponent(server)}/apps/${encodeURIComponent(vmid)}/review`;
 }
 
 export function serverBasePath(kindOrId, name) {
-  if (kindOrId === 'proxmox' || kindOrId === 'oci') return '/servers/proxmox';
+  if (typeof kindOrId === 'string' && kindOrId.startsWith('proxmox/')) {
+    return `/servers/proxmox/${encodeURIComponent(kindOrId.slice(8))}`;
+  }
+  if (kindOrId === 'proxmox' || kindOrId === 'oci') {
+    return name ? `/servers/proxmox/${encodeURIComponent(name)}` : '/servers/proxmox';
+  }
   if (typeof kindOrId === 'string' && kindOrId.startsWith('docker/')) {
     return `/servers/docker/${encodeURIComponent(kindOrId.slice(7))}`;
   }
   return `/servers/docker/${encodeURIComponent(name)}`;
 }
 
-// Deterministic color slot by kind and sorted order: Proxmox takes ember (0),
+// Deterministic color slot by kind and sorted order: first Proxmox takes ember (0),
 // Docker hosts cycle through teal (1), blue (2), plum (3), amber (4).
-export function slotForServer(kind, dockerIndex = 0) {
-  if (kind === 'oci' || kind === 'proxmox') return 0;
-  return 1 + (dockerIndex % (SLOT_NAMES.length - 1));
+// Additional Proxmox servers take slots from the end (amber, plum, blue, teal) to stay distinct.
+export function slotForServer(kind, index = 0) {
+  if (kind === 'oci' || kind === 'proxmox') {
+    if (index <= 0) return 0;
+    return SLOT_NAMES.length - 1 - ((index - 1) % (SLOT_NAMES.length - 1));
+  }
+  return 1 + (index % (SLOT_NAMES.length - 1));
 }
 
 export function iconKeyForServer(kind, dockerIndex = 0) {
@@ -194,27 +224,31 @@ export function buildServerEntries(overview, storageData = null, nowMs = Date.no
   if (!overview) return [];
   const storageMap = new Map((storageData?.servers || []).map((s) => [s.id, s]));
   const entries = [];
-  const { server, host, apps = [], docker = [], sources = {} } = overview;
+  const { servers = [], apps = [], docker = [], sources = {} } = overview;
 
-  if (server) {
-    const pveSrc = sources.proxmox || {};
-    const hostSrc = sources.host || {};
+  servers.forEach((srv, pveIdx) => {
+    const srcPair = sources.proxmox?.[srv.id] || {};
+    const pveSrc = srcPair.proxmox || {};
+    const hostSrc = srcPair.host || {};
     const pveState = effectiveSourceState(pveSrc, nowMs);
     const hostState = effectiveSourceState(hostSrc, nowMs);
-    const sid = storageIdOf('oci', server.name);
+    const sid = storageIdOf('oci', srv.id);
     const path = serverBasePath(sid);
     const st = storageMap.get(sid) || null;
+    const host = srv.host || null;
     const storages = host?.storages || [];
+    const srvApps = apps.filter((a) => a.server === srv.id);
     const hasStorageDisk = Boolean(st && isNum(st.used) && st.used >= 0 && isNum(st.total) && st.total > 0);
     entries.push({
       id: sid,
+      serverId: srv.id,
       storageId: sid,
       path,
       kind: 'oci',
-      name: server.name,
-      label: `Proxmox VE ${server.version || ''}`.trim(),
-      slot: slotForServer('oci', 0),
-      iconKey: iconKeyForServer('oci', 0),
+      name: srv.name,
+      label: `Proxmox VE ${srv.version || ''}`.trim(),
+      slot: slotForServer('oci', pveIdx),
+      iconKey: iconKeyForServer('oci', pveIdx),
       error: pveState.error,
       late: pveState.late,
       offline: pveState.offline,
@@ -227,21 +261,21 @@ export function buildServerEntries(overview, storageData = null, nowMs = Date.no
       storageAt: st?.at ?? null,
       diskSource: hasStorageDisk ? 'storage' : (storages.length ? 'live' : null),
       diskAt: hasStorageDisk ? (st?.at ?? null) : (pveSrc.asOf ?? null),
-      uptime: server.uptime ?? null,
+      uptime: srv.uptime ?? null,
       cpu: host?.cpu ?? null,
       cores: host?.cores ?? null,
       memory: host?.memory || { used: null, total: null },
       storages,
       storage: st,
-      apps,
-      running: apps.filter((a) => a.status === 'running').length,
-      stopped: apps.filter((a) => a.status !== 'running').length,
-      total: apps.length,
-      updates: apps.filter((a) => canUpdate(a)).length,
+      apps: srvApps,
+      running: srvApps.filter((a) => a.status === 'running').length,
+      stopped: srvApps.filter((a) => a.status !== 'running').length,
+      total: srvApps.length,
+      updates: srvApps.filter((a) => canUpdate(a)).length,
       manualUpdates: 0,
-      problems: problemsForOci(apps, pveState.error, pveState.late, hostState.error, hostState.late, storages, host?.memory, server.name, path),
+      problems: problemsForOci(srvApps, pveState.error, pveState.late, hostState.error, hostState.late, storages, host?.memory, srv.id, srv.name, path),
     });
-  }
+  });
 
   const dockerHosts = Object.keys(sources.docker || {}).sort();
   dockerHosts.forEach((name, idx) => {
@@ -299,7 +333,7 @@ export function buildServerEntries(overview, storageData = null, nowMs = Date.no
 
 const DISK_HIGH_PCT = 90;
 
-function problemsForOci(apps, pveError, pveLate, hostError, hostLate, storages, memory, serverName, serverPath) {
+function problemsForOci(apps, pveError, pveLate, hostError, hostLate, storages, memory, serverId, serverName, serverPath) {
   const found = [];
   if (pveError && !pveLate) {
     found.push({ severity: 'bad', title: `${serverName} is not answering`, detail: pveError, to: serverPath });
@@ -321,7 +355,7 @@ function problemsForOci(apps, pveError, pveLate, hostError, hostLate, storages, 
     for (const d of a.disks || []) {
       const pct = pctOf(d.used, d.total);
       if (isNum(pct) && pct >= DISK_HIGH_PCT) {
-        found.push({ severity: 'bad', title: `${a.name} ${d.path} ${Math.round(pct)}% full`, detail: serverName, to: `/apps/${a.vmid}` });
+        found.push({ severity: 'bad', title: `${a.name} ${d.path} ${Math.round(pct)}% full`, detail: serverName, to: ociAppPath(serverId, a.vmid) });
       }
     }
   }

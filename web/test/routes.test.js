@@ -1,20 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchRoute } from '../src/lib/router.js';
-import { APP_COLORS, assignPalette, buildServerEntries, serverGaugeData, serverIssueCount, slotForServer } from '../src/lib/servers.js';
+import { matchRoute, resolveLegacyRoute } from '../src/lib/router.js';
+import { APP_COLORS, assignPalette, buildServerEntries, ociAppKey, ociAppPath, ociReviewPath, serverGaugeData, serverIssueCount, slotForServer } from '../src/lib/servers.js';
 import { PCT_BAD, PCT_WARN, fmtCpu, fmtUptime, pctOf, pctTone } from '../src/lib/format.js';
 
-test('server-first routes keyed by kind and legacy /containers redirect', () => {
+test('server-first routes keyed by server ID and legacy redirects', () => {
   assert.deepEqual(matchRoute('/'), { page: 'home' });
   assert.deepEqual(matchRoute('/containers'), { page: 'home', redirect: '/' });
   assert.deepEqual(matchRoute('/updates'), { page: 'updates' });
   assert.deepEqual(matchRoute('/operations'), { page: 'operations' });
   assert.deepEqual(matchRoute('/resources'), { page: 'resources' });
   assert.deepEqual(matchRoute('/settings'), { page: 'settings' });
-  assert.deepEqual(matchRoute('/servers/proxmox'), { page: 'server', id: 'proxmox' });
-  assert.deepEqual(matchRoute('/servers/proxmox/storage'), { page: 'storage', id: 'proxmox' });
-  assert.deepEqual(matchRoute('/servers/proxmox/apps'), { page: 'apps', id: 'proxmox' });
-  assert.deepEqual(matchRoute('/servers/proxmox/activity'), { page: 'activity', id: 'proxmox' });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1'), { page: 'server', id: 'proxmox/pve1', server: 'pve1' });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1/storage'), { page: 'storage', id: 'proxmox/pve1', server: 'pve1' });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1/apps'), { page: 'apps', id: 'proxmox/pve1', server: 'pve1' });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1/activity'), { page: 'activity', id: 'proxmox/pve1', server: 'pve1' });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1/apps/202'), { page: 'detail', server: 'pve1', vmid: 202 });
+  assert.deepEqual(matchRoute('/servers/proxmox/pve1/apps/202/review'), { page: 'review', server: 'pve1', vmid: 202 });
+  assert.deepEqual(matchRoute('/servers/proxmox'), { page: 'server', legacy: true, sub: null });
+  assert.deepEqual(matchRoute('/servers/proxmox/storage'), { page: 'storage', legacy: true, sub: 'storage' });
+  assert.deepEqual(matchRoute('/servers/proxmox/apps'), { page: 'apps', legacy: true, sub: 'apps' });
+  assert.deepEqual(matchRoute('/servers/proxmox/activity'), { page: 'activity', legacy: true, sub: 'activity' });
+  assert.deepEqual(matchRoute('/apps/202'), { page: 'detail', vmid: 202, legacy: true });
+  assert.deepEqual(matchRoute('/apps/202/review'), { page: 'review', vmid: 202, legacy: true });
   assert.deepEqual(matchRoute('/servers/docker/alpha'), { page: 'server', id: 'docker/alpha', host: 'alpha' });
   assert.deepEqual(matchRoute('/servers/docker/alpha/storage'), { page: 'storage', id: 'docker/alpha', host: 'alpha' });
   assert.deepEqual(matchRoute('/servers/docker/alpha/apps'), { page: 'apps', id: 'docker/alpha', host: 'alpha' });
@@ -23,19 +31,47 @@ test('server-first routes keyed by kind and legacy /containers redirect', () => 
   assert.deepEqual(matchRoute('/servers/docker/alpha/stacks/encoded%20stack'), { page: 'stack', id: 'docker/alpha', host: 'alpha', project: 'encoded stack' });
   assert.equal(matchRoute('/servers/docker/alpha/stacks/%2e%2e').page, 'notfound');
   assert.equal(matchRoute('/servers/alpha').page, 'notfound');
-  assert.deepEqual(matchRoute('/apps/202'), { page: 'detail', vmid: 202 });
-  assert.deepEqual(matchRoute('/apps/202/review'), { page: 'review', vmid: 202 });
+});
+
+test('resolveLegacyRoute redirects only with exactly 1 Proxmox server, else to /', () => {
+  const legacyRoutes = [
+    matchRoute('/servers/proxmox'),
+    matchRoute('/servers/proxmox/storage'),
+    matchRoute('/servers/proxmox/apps'),
+    matchRoute('/servers/proxmox/activity'),
+    matchRoute('/apps/202'),
+    matchRoute('/apps/202/review'),
+  ];
+  for (const r of legacyRoutes) {
+    assert.equal(resolveLegacyRoute(r, []), '/');
+    assert.equal(resolveLegacyRoute(r, [{ id: 'pve1' }, { id: 'pve2' }]), '/');
+  }
+  assert.deepEqual(
+    legacyRoutes.map((r) => resolveLegacyRoute(r, [{ id: 'pve1' }])),
+    [
+      '/servers/proxmox/pve1',
+      '/servers/proxmox/pve1/storage',
+      '/servers/proxmox/pve1/apps',
+      '/servers/proxmox/pve1/activity',
+      '/servers/proxmox/pve1/apps/202',
+      '/servers/proxmox/pve1/apps/202/review',
+    ],
+  );
+  assert.equal(resolveLegacyRoute(matchRoute('/servers/proxmox/pve1'), [{ id: 'pve1' }]), null);
 });
 
 test('Proxmox and Docker hosts with the same name never collide in identity or routes', () => {
   const overview = {
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [] },
-    apps: [{ vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [] } }],
+    apps: [{ server: 'pve1', vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
     docker: [{ host: 'pve1', name: 'web', project: 'site', status: 'running', health: 'unhealthy', update: null }],
     sources: {
-      proxmox: { asOf: '2026-12-27T00:00:00Z', error: null },
-      host: { asOf: '2026-12-27T00:00:00Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-27T00:00:00Z', error: null },
+          host: { asOf: '2026-12-27T00:00:00Z', error: null },
+        },
+      },
       docker: {
         pve1: { asOf: '2026-12-27T00:00:00Z', error: null, machine: { os: 'Debian', uptime: 100, cpu: 0.1, cores: 2, memory: { used: 1, total: 4 }, storages: [] } },
       },
@@ -43,26 +79,60 @@ test('Proxmox and Docker hosts with the same name never collide in identity or r
   };
   const entries = buildServerEntries(overview);
   assert.deepEqual(entries.map((e) => [e.id, e.path, e.name, e.kind]), [
-    ['proxmox', '/servers/proxmox', 'pve1', 'oci'],
+    ['proxmox/pve1', '/servers/proxmox/pve1', 'pve1', 'oci'],
     ['docker/pve1', '/servers/docker/pve1', 'pve1', 'docker'],
   ]);
   assert.equal(serverIssueCount(overview, 'pve1', 'oci'), 0);
   assert.equal(serverIssueCount(overview, 'pve1', 'docker'), 1);
 });
 
+test('two Proxmox servers with the same vmid never collide in entries or helpers', () => {
+  assert.notEqual(ociAppKey('pve1', 202), ociAppKey('pve2', 202));
+  assert.equal(ociAppPath('pve1', 202), '/servers/proxmox/pve1/apps/202');
+  assert.equal(ociReviewPath('pve2', 202), '/servers/proxmox/pve2/apps/202/review');
+  const overview = {
+    servers: [
+      { id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [] } },
+      { id: 'pve2', name: 'pve2', version: '9.3.1', uptime: 200, host: { cpu: 0.2, cores: 6, memory: { used: 3, total: 8 }, storages: [] } },
+    ],
+    apps: [
+      { server: 'pve1', vmid: 202, name: 'vaultwarden', status: 'running', listed: true, allowed: true, image: 'x/a', tag: '1', disks: [], update: null },
+      { server: 'pve2', vmid: 202, name: 'paperless', status: 'stopped', listed: true, allowed: true, image: 'x/b', tag: '2', disks: [{ path: '/data', used: 95, total: 100 }], update: null, operation: { id: 'op1', kind: 'update', outcome: 'needs-attention' } },
+    ],
+    docker: [],
+    sources: {
+      proxmox: {
+        pve1: { proxmox: { asOf: '2026-12-27T00:00:00Z', error: null }, host: { asOf: '2026-12-27T00:00:00Z', error: null } },
+        pve2: { proxmox: { asOf: '2026-12-27T00:00:00Z', error: null }, host: { asOf: '2026-12-27T00:00:00Z', error: null } },
+      },
+      docker: {},
+    },
+  };
+  const entries = buildServerEntries(overview);
+  assert.deepEqual(entries.map((e) => [e.id, e.serverId, e.apps.map((a) => a.name)]), [
+    ['proxmox/pve1', 'pve1', ['vaultwarden']],
+    ['proxmox/pve2', 'pve2', ['paperless']],
+  ]);
+  assert.equal(serverIssueCount(overview, 'pve1', 'oci'), 0);
+  assert.equal(serverIssueCount(overview, 'pve2', 'oci'), 2);
+  assert.equal(entries[1].problems[0].to, '/operations/op1');
+  assert.equal(entries[1].problems[1].to, '/servers/proxmox/pve2/apps/202');
+});
+
 test('server slots and entries work for Proxmox-only, Docker-only, and partial failure', () => {
   assert.equal(slotForServer('oci', 0), 0);
+  assert.notEqual(slotForServer('oci', 1), slotForServer('oci', 0));
   assert.equal(slotForServer('docker', 0), 1);
   assert.equal(slotForServer('docker', 1), 2);
   assert.notEqual(slotForServer('docker', 0), slotForServer('docker', 1));
 
   // Docker-only (no Proxmox)
   const dockerOnly = buildServerEntries({
-    server: null,
-    host: null,
+    servers: [],
     apps: [],
     docker: [{ host: 'node-a', name: 'web', project: 'app', status: 'running', health: 'unhealthy', update: null }],
     sources: {
+      proxmox: {},
       docker: {
         'node-a': { asOf: '2026-12-27T00:00:00Z', error: null, machine: { os: 'Debian', uptime: 100, cpu: 0.1, cores: 2, memory: { used: 1, total: 4 }, storages: [] } },
         'node-b': { asOf: null, error: 'Connection refused', machine: null },
@@ -78,14 +148,16 @@ test('server slots and entries work for Proxmox-only, Docker-only, and partial f
 
   // Proxmox-only (no Docker)
   const pveOnly = buildServerEntries({
-    server: { name: 'pve1', version: '9.0', uptime: 500 },
-    host: { cpu: 0.2, cores: 4, memory: { used: 2, total: 8 }, storages: [] },
-    apps: [{ vmid: 100, name: 'app1', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.0', uptime: 500, host: { cpu: 0.2, cores: 4, memory: { used: 2, total: 8 }, storages: [] } }],
+    apps: [{ server: 'pve1', vmid: 100, name: 'app1', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
     docker: [],
-    sources: { proxmox: { asOf: '2026-12-27T00:00:00Z', error: null }, host: { asOf: '2026-12-27T00:00:00Z', error: null }, docker: {} },
+    sources: {
+      proxmox: { pve1: { proxmox: { asOf: '2026-12-27T00:00:00Z', error: null }, host: { asOf: '2026-12-27T00:00:00Z', error: null } } },
+      docker: {},
+    },
   });
   assert.equal(pveOnly.length, 1);
-  assert.equal(pveOnly[0].id, 'proxmox');
+  assert.equal(pveOnly[0].id, 'proxmox/pve1');
   assert.equal(pveOnly[0].kind, 'oci');
   assert.equal(pveOnly[0].slot, 0);
 });

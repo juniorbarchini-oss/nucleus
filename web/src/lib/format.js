@@ -176,8 +176,12 @@ export const DOWNTIME_STEPS = new Set([
 export const RETURN_STEPS = ['rollback', 'remove', 'undoing', 'undo-restoring'];
 
 // Where an operation happens, in words and as a page.
-export const placeOfOp = (op) => (op.app ? `${op.app.host}${op.app.name ? ` / ${op.app.name}` : ''}` : `CT ${op.vmid}`);
-export const pageOfOp = (op) => (op.app ? (op.app.name ? `/docker/${op.app.host}/${op.app.name}` : null) : `/apps/${op.vmid}`);
+export const placeOfOp = (op) => (op.app ? `${op.app.host}${op.app.name ? ` / ${op.app.name}` : ''}` : `${op.server ? `${op.server} · ` : ''}CT ${op.vmid}`);
+export const pageOfOp = (op) => (
+  op.app
+    ? (op.app.name ? `/docker/${encodeURIComponent(op.app.host)}/${encodeURIComponent(op.app.name)}` : null)
+    : (op.server ? `/servers/proxmox/${encodeURIComponent(op.server)}/apps/${encodeURIComponent(op.vmid)}` : null)
+);
 
 // Seconds without the app, or null if it was never off. It may go off twice, when a version is undone.
 export function offlineTime(op, events, now) {
@@ -461,83 +465,114 @@ export function mergeOverview(prev, next) {
   return out;
 }
 
-function mergeProxmox(prev, next, ovOlder = isSourceOlder(next.at, prev.at)) {
-  const prevPveSrc = prev.sources?.proxmox;
-  const nextPveSrc = next.sources?.proxmox;
-  const prevHostSrc = prev.sources?.host;
-  const nextHostSrc = next.sources?.host;
+function mergeProxmoxServer(prevSrv, nextSrv, prevPair, nextPair, prevApps, nextApps, ovOlder) {
+  const prevPveSrc = prevPair?.proxmox;
+  const nextPveSrc = nextPair?.proxmox;
+  const prevHostSrc = prevPair?.host;
+  const nextHostSrc = nextPair?.host;
 
   const pveOlder = Boolean(prevPveSrc && nextPveSrc && isSourceOlder(nextPveSrc.asOf, prevPveSrc.asOf));
   const hostOlder = Boolean(prevHostSrc && nextHostSrc && isSourceOlder(nextHostSrc.asOf, prevHostSrc.asOf));
   const pveEqual = Boolean(prevPveSrc && nextPveSrc && !pveOlder && !isSourceOlder(prevPveSrc.asOf, nextPveSrc.asOf));
   const hostEqual = Boolean(prevHostSrc && nextHostSrc && !hostOlder && !isSourceOlder(prevHostSrc.asOf, nextHostSrc.asOf));
 
-  // Figures follow each source's newer `asOf`, breaking ties by the newer overview `at`.
   const usePrevPveFigs = pveOlder || (pveEqual && ovOlder);
   const usePrevHostFigs = hostOlder || (hostEqual && ovOlder);
 
-  // Status (error/late) and queue always follow the newer overview `at`.
-  const statusQueueFrom = ovOlder ? prev : next;
-  const pveStatusFrom = statusQueueFrom.sources?.proxmox;
-  const hostStatusFrom = statusQueueFrom.sources?.host;
-  const queueOut = statusQueueFrom.queue ?? (ovOlder ? next.queue : prev.queue);
+  const pveStatusFrom = (ovOlder ? prevPveSrc : nextPveSrc) ?? null;
+  const hostStatusFrom = (ovOlder ? prevHostSrc : nextHostSrc) ?? null;
 
   const sameStatus = (a, b) => (a?.error ?? null) === (b?.error ?? null) && Boolean(a?.late) === Boolean(b?.late);
-  const sameAsNext = !usePrevPveFigs
-    && !usePrevHostFigs
-    && !ovOlder
-    && sameStatus(pveStatusFrom, nextPveSrc)
-    && sameStatus(hostStatusFrom, nextHostSrc)
-    && queueOut === next.queue;
-  if (sameAsNext) return next;
+  const pveFiguresFrom = usePrevPveFigs ? prevSrv : nextSrv;
+  const pveSrcFigs = usePrevPveFigs ? prevPveSrc : nextPveSrc;
+  const hostSrcFigs = usePrevHostFigs ? prevHostSrc : nextHostSrc;
 
-  const hasBothAt = prev.at !== undefined && next.at !== undefined;
-  const sameAsPrev = usePrevPveFigs
-    && usePrevHostFigs
-    && (ovOlder || (
-      sameStatus(pveStatusFrom, prevPveSrc)
-      && sameStatus(hostStatusFrom, prevHostSrc)
-      && (!hasBothAt || queueOut === prev.queue)
-    ));
-  if (sameAsPrev) return prev;
-
-  const pveFiguresFrom = usePrevPveFigs ? prev : next;
-  const hostFiguresFrom = usePrevHostFigs ? prev : next;
-
-  // App list membership follows the newer Proxmox reading (tie-broken by overview `at`).
-  const baseAppsSource = usePrevPveFigs ? prev : next;
-  const otherAppsSource = usePrevPveFigs ? next : prev;
-  const otherAppsByVmid = new Map((otherAppsSource.apps || []).map((a) => [a.vmid, a]));
-  const mergedApps = (baseAppsSource.apps || []).map((baseApp) => {
-    const otherApp = otherAppsByVmid.get(baseApp.vmid);
-    if (!otherApp) return baseApp;
-    // Host live fields come from whichever overview won host figures.
+  const baseApps = usePrevPveFigs ? prevApps : nextApps;
+  const otherApps = usePrevPveFigs ? nextApps : prevApps;
+  const otherByVmid = new Map(otherApps.map((a) => [Number(a.vmid), a]));
+  const apps = baseApps.map((baseApp) => {
     if (usePrevHostFigs === usePrevPveFigs) return baseApp;
+    const otherApp = otherByVmid.get(Number(baseApp.vmid));
+    if (!otherApp) return baseApp;
     const out = { ...baseApp };
     for (const k of HOST_LIVE_FIELDS) if (k in otherApp) out[k] = otherApp[k];
     return out;
   });
 
-  const pveSourceOut = prevPveSrc || nextPveSrc
+  const changed = usePrevPveFigs
+    || usePrevHostFigs
+    || !sameStatus(pveStatusFrom, nextPveSrc)
+    || !sameStatus(hostStatusFrom, nextHostSrc);
+  const sameAsPrev = usePrevPveFigs
+    && usePrevHostFigs
+    && (ovOlder || (sameStatus(pveStatusFrom, prevPveSrc) && sameStatus(hostStatusFrom, prevHostSrc)));
+
+  const proxmoxOut = prevPveSrc || nextPveSrc
     ? {
-        ...(pveFiguresFrom.sources?.proxmox || {}),
+        ...(pveSrcFigs || {}),
         ...(pveStatusFrom ? { error: pveStatusFrom.error ?? null, late: Boolean(pveStatusFrom.late) } : {}),
       }
     : undefined;
-  const hostSourceOut = prevHostSrc || nextHostSrc
+  const hostOut = prevHostSrc || nextHostSrc
     ? {
-        ...(hostFiguresFrom.sources?.host || {}),
+        ...(hostSrcFigs || {}),
         ...(hostStatusFrom ? { error: hostStatusFrom.error ?? null, late: Boolean(hostStatusFrom.late) } : {}),
       }
     : undefined;
 
+  return {
+    server: pveFiguresFrom || nextSrv || prevSrv,
+    apps,
+    pair: {
+      ...(proxmoxOut ? { proxmox: proxmoxOut } : {}),
+      ...(hostOut ? { host: hostOut } : {}),
+    },
+    changed,
+    sameAsPrev,
+  };
+}
+
+function mergeProxmox(prev, next, ovOlder = isSourceOlder(next.at, prev.at)) {
+  const statusQueueFrom = ovOlder ? prev : next;
+  const queueOut = statusQueueFrom.queue ?? (ovOlder ? next.queue : prev.queue);
+  const membershipFrom = ovOlder ? prev : next;
+  const serversList = membershipFrom.servers ?? [];
+  const prevServers = new Map((prev.servers ?? []).map((s) => [s.id, s]));
+  const nextServers = new Map((next.servers ?? []).map((s) => [s.id, s]));
+
+  let changed = ovOlder || queueOut !== next.queue || (membershipFrom.servers !== next.servers && (membershipFrom.servers?.length || next.servers?.length));
+  const sameMembership = (prev.servers?.length || 0) === (next.servers?.length || 0)
+    && serversList.every((s) => prevServers.has(s.id) && nextServers.has(s.id));
+  const hasBothAt = prev.at !== undefined && next.at !== undefined;
+  let allSameAsPrev = sameMembership && (ovOlder || !hasBothAt || queueOut === prev.queue);
+  const mergedServers = [];
+  const mergedApps = [];
+  const mergedPveSources = {};
+
+  for (const s of serversList) {
+    const id = s.id;
+    const prevSrv = prevServers.get(id);
+    const nextSrv = nextServers.get(id);
+    const prevPair = prev.sources?.proxmox?.[id];
+    const nextPair = next.sources?.proxmox?.[id];
+    const prevApps = (prev.apps || []).filter((a) => a.server === id);
+    const nextApps = (next.apps || []).filter((a) => a.server === id);
+    const res = mergeProxmoxServer(prevSrv, nextSrv, prevPair, nextPair, prevApps, nextApps, ovOlder);
+    if (res.changed) changed = true;
+    if (!res.sameAsPrev) allSameAsPrev = false;
+    mergedServers.push(res.server);
+    mergedApps.push(...res.apps);
+    if (Object.keys(res.pair).length) mergedPveSources[id] = res.pair;
+  }
+
+  if (!changed) return next;
+  if (allSameAsPrev && serversList.length > 0) return prev;
+
   const out = {
-    server: pveFiguresFrom.server,
-    host: pveFiguresFrom.host,
+    servers: mergedServers,
     apps: mergedApps,
     sources: {
-      ...(pveSourceOut ? { proxmox: pveSourceOut } : {}),
-      ...(hostSourceOut ? { host: hostSourceOut } : {}),
+      proxmox: mergedPveSources,
     },
     queue: queueOut,
   };
@@ -548,11 +583,14 @@ function mergeProxmox(prev, next, ovOlder = isSourceOlder(next.at, prev.at)) {
 
 export function mergeAppWithOverview(detailApp, detailMeta, overview) {
   if (!detailApp) return null;
-  const ovApp = overview?.apps?.find((a) => a.vmid === detailApp.vmid);
+  const ovApp = overview?.apps?.find(
+    (a) => a.server === detailApp.server && Number(a.vmid) === Number(detailApp.vmid),
+  );
   if (!ovApp) return detailApp;
 
-  const usePve = canUseOverviewSource(overview?.sources?.proxmox?.asOf, detailMeta?.proxmoxAsOf);
-  const useHost = canUseOverviewSource(overview?.sources?.host?.asOf, detailMeta?.hostAsOf);
+  const pair = overview?.sources?.proxmox?.[detailApp.server];
+  const usePve = canUseOverviewSource(pair?.proxmox?.asOf, detailMeta?.proxmoxAsOf);
+  const useHost = canUseOverviewSource(pair?.host?.asOf, detailMeta?.hostAsOf);
   if (!usePve && !useHost) return detailApp;
 
   const merged = { ...detailApp };

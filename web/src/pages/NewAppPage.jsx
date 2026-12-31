@@ -3,9 +3,16 @@ import { api, makeOpId } from '../lib/api.js';
 import { DASH, fmtBytes, shortDigest } from '../lib/format.js';
 import { Banner } from '../components/Ui.jsx';
 
-export function NewAppPage({ user, navigate, onNotify }) {
+export function NewAppPage({ servers = [], search = '', user, navigate, onNotify }) {
   const isAdmin = user?.role === 'admin';
   const opIdRef = useRef(makeOpId());
+  const optsReqRef = useRef(0);
+  const initialServer = (() => {
+    const q = new URLSearchParams(search || '').get('server');
+    if (q && servers.some((s) => s.id === q)) return q;
+    return servers[0]?.id || '';
+  })();
+  const [serverId, setServerId] = useState(initialServer);
   const [step, setStep] = useState(1);
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
@@ -39,9 +46,19 @@ export function NewAppPage({ user, navigate, onNotify }) {
   const [healthPath, setHealthPath] = useState('/');
 
   useEffect(() => {
-    if (!isAdmin) return;
-    api.get('/api/options')
+    if (!serverId && servers.length > 0) setServerId(servers[0].id);
+  }, [serverId, servers]);
+
+  useEffect(() => {
+    if (!isAdmin || !serverId) return;
+    const reqId = ++optsReqRef.current;
+    setOptions(null);
+    setError('');
+    setMeta(null);
+    setStep(1);
+    api.get(`/api/servers/${encodeURIComponent(serverId)}/options`)
       .then((opts) => {
+        if (reqId !== optsReqRef.current) return;
         setOptions(opts);
         setVmid(String(opts.nextVmid || ''));
         setGateway(opts.gateway || '');
@@ -51,8 +68,10 @@ export function NewAppPage({ user, navigate, onNotify }) {
         setStorage(appStor?.name || '');
         setBackupStorage(bakStor?.name || '');
       })
-      .catch((err) => setError(err.message));
-  }, [isAdmin]);
+      .catch((err) => {
+        if (reqId === optsReqRef.current) setError(err.message);
+      });
+  }, [isAdmin, serverId]);
 
   if (!isAdmin) {
     return <Banner tone="info" title="Admin required">Only administrators can create new OCI apps.</Banner>;
@@ -60,10 +79,11 @@ export function NewAppPage({ user, navigate, onNotify }) {
 
   const inspectImage = async (e) => {
     e?.preventDefault();
+    if (!serverId) return;
     setInspecting(true);
     setError('');
     try {
-      const res = await api.get(`/api/image?image=${encodeURIComponent(image.trim())}&tag=${encodeURIComponent(tag.trim())}`);
+      const res = await api.get(`/api/servers/${encodeURIComponent(serverId)}/image?image=${encodeURIComponent(image.trim())}&tag=${encodeURIComponent(tag.trim())}`);
       setMeta(res);
       const shortName = image.trim().split('/').pop().replace(/[^a-z0-9-]/gi, '-').toLowerCase();
       if (!name) setName(shortName);
@@ -111,7 +131,7 @@ export function NewAppPage({ user, navigate, onNotify }) {
     setCreating(true);
     try {
       const id = opIdRef.current;
-      await api.post('/api/apps', {
+      await api.post(`/api/servers/${encodeURIComponent(serverId)}/apps`, {
         id,
         vmid: Number(vmid),
         name: name.trim(),
@@ -152,6 +172,16 @@ export function NewAppPage({ user, navigate, onNotify }) {
       </div>
 
       <div className="wizard-narrow">
+        {servers.length > 1 && (
+          <div className="panel" style={{ marginBottom: 16 }}>
+            <div className="field" style={{ maxWidth: 320 }}>
+              <label htmlFor="new-server">Proxmox server</label>
+              <select id="new-server" value={serverId} onChange={(e) => setServerId(e.target.value)}>
+                {servers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
         <div className="wizard-steps">
         {['Image & tag', 'Env & volumes', 'Resources & network', 'Review & create'].map((lbl, i) => {
           const n = i + 1;

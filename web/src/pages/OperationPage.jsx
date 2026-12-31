@@ -479,7 +479,7 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
                           {q.name}{' '}
                           <span className={`tag ${qTone}`}>{q.state}</span>
                         </div>
-                        <div className="queue-item-sub">→ {q.tag}</div>
+                        <div className="queue-item-sub">{q.server ? `${q.server} · ` : ''}→ {q.tag}</div>
                         {q.state === 'refused' && q.error && (
                           <div className="xs" style={{ color: 'var(--bad)', marginTop: 4 }}>{q.error}</div>
                         )}

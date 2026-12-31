@@ -18,7 +18,7 @@ export function ServerPage({ id, overview, overviewError, onRefreshOverview, sto
   }, [overview, nowMs]);
 
   const entry = useMemo(() => buildServerEntries(overview, storage, nowMs).find((e) => e.id === id) || null, [overview, storage, id, nowMs]);
-  const fallbackLabel = id === 'proxmox' ? 'Proxmox' : id.replace(/^docker\//, '');
+  const fallbackLabel = id.startsWith('proxmox/') ? id.slice(8) : id.replace(/^docker\//, '');
 
   useEffect(() => {
     let alive = true;
@@ -82,7 +82,7 @@ export function ServerPage({ id, overview, overviewError, onRefreshOverview, sto
   const appsTitle = entry.kind === 'oci' ? 'OCI containers' : 'Docker';
   const appLabel = entry.kind === 'oci' ? 'OCI' : 'Docker';
   const totalUpd = entry.updates + entry.manualUpdates;
-  const serverOps = (ops || []).filter((op) => (entry.kind === 'oci' ? !op.app : op.app?.host === entry.name));
+  const serverOps = (ops || []).filter((op) => (entry.kind === 'oci' ? (!op.app && op.server === entry.serverId) : op.app?.host === entry.name));
   const lastOp = serverOps[0] || null;
   const basePath = entry.path || serverBasePath(entry.id);
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };

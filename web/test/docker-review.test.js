@@ -51,7 +51,8 @@ test('how long the app was off, also when a version is undone', () => {
 test('where an operation happens, and its page', () => {
   assert.deepEqual([placeOfOp({ app: { host: 'h', name: 'web' } }), pageOfOp({ app: { host: 'h', name: 'web' } })], ['h / web', '/docker/h/web']);
   assert.deepEqual([placeOfOp({ app: { host: 'h', name: null } }), pageOfOp({ app: { host: 'h', name: null } })], ['h', null]);
-  assert.deepEqual([placeOfOp({ vmid: 9 }), pageOfOp({ vmid: 9 })], ['CT 9', '/apps/9']);
+  assert.deepEqual([placeOfOp({ server: 'pve1', vmid: 9 }), pageOfOp({ server: 'pve1', vmid: 9 })], ['pve1 · CT 9', '/servers/proxmox/pve1/apps/9']);
+  assert.deepEqual([placeOfOp({ vmid: 9 }), pageOfOp({ vmid: 9 })], ['CT 9', null]);
   assert.deepEqual(matchRoute('/docker/h/a.b/review'), { page: 'docker-review', host: 'h', name: 'a.b' });
   assert.deepEqual([newVersion({ tag: 'latest', update: { tag: 'latest' } }), newVersion({ tag: '1', update: { tag: '2' } })], ['New build of latest', '2 available']);
 });

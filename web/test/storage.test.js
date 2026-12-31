@@ -16,7 +16,7 @@ import {
 } from '../src/lib/storage.js';
 
 const proxmoxStorage = () => ({
-  id: 'proxmox',
+  id: 'proxmox/alpha',
   kind: 'proxmox',
   name: 'alpha',
   at: '2026-12-27T06:00:00Z',
@@ -269,4 +269,22 @@ test('unknown-disk data suppresses disk placement verdict and marks partial tota
   assert.equal(serverStorageTotals({ at: null, measuring: false, error: 'boom', parts: [] }).isFirstMeasure, true);
   assert.equal(serverStorageTotals({ at: null, measuring: false, error: 'boom', parts: [] }).measuring, false);
   assert.equal(serverStorageTotals({ at: null, measuring: false, error: 'boom', parts: [] }).error, 'boom');
+});
+
+test('Proxmox storage zoomedAppSegments and appsOnDisk scope OCI apps by server', () => {
+  const st = proxmoxStorage();
+  const ociApps = [
+    { server: 'alpha', vmid: 101, name: 'alpha-vault' },
+    { server: 'beta', vmid: 101, name: 'beta-paperless' },
+    { server: 'alpha', vmid: 102, name: 'alpha-photos' },
+  ];
+  const zoom = zoomedAppSegments(st, { ociApps });
+  const z101 = zoom.find((s) => s.key === 'oci/101');
+  assert.equal(z101.label, 'alpha-vault');
+  assert.equal(z101.to, '/servers/proxmox/alpha/apps/101');
+
+  const onDisk = appsOnDisk(st, 'sdb', { ociApps });
+  const a101 = onDisk.apps.find((a) => a.key === 'oci/101');
+  assert.equal(a101.label, 'alpha-vault');
+  assert.equal(a101.to, '/servers/proxmox/alpha/apps/101');
 });

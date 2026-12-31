@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, makeOpId } from '../lib/api.js';
 import { DASH, isManageOnly, orDash, shortDigest } from '../lib/format.js';
+import { ociAppPath, serverBasePath } from '../lib/servers.js';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, Spinner, Working } from '../components/Ui.jsx';
 
-export function ReviewPage({ vmid, user, navigate, onNotify }) {
+export function ReviewPage({ server, vmid, overview, user, navigate, onNotify }) {
   const isAdmin = user?.role === 'admin';
+  const basePath = serverBasePath('proxmox', server);
+  const appUrl = ociAppPath(server, vmid);
+  const apiBase = `/api/servers/${encodeURIComponent(server)}/apps/${vmid}`;
+  const serverName = (overview?.servers || []).find((s) => s.id === server)?.name || server;
   const [app, setApp] = useState(null);
   const [tags, setTags] = useState([]);
   const [selectedTag, setSelectedTag] = useState('');
@@ -32,11 +37,11 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     setLoading(true);
     setWaitStart(Date.now());
     try {
-      const a = await api.get(`/api/apps/${vmid}`);
+      const a = await api.get(apiBase);
       if (reqId !== loadReqRef.current) return;
       setApp(a);
       if (!isAdmin || !a.listed || isManageOnly(a)) return;
-      const t = await api.get(`/api/apps/${vmid}/tags`);
+      const t = await api.get(`${apiBase}/tags`);
       if (reqId !== loadReqRef.current) return;
       const list = t?.tags || [];
       setTags(list);
@@ -47,7 +52,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     } finally {
       if (reqId === loadReqRef.current) setLoading(false);
     }
-  }, [vmid, isAdmin]);
+  }, [apiBase, isAdmin]);
 
   useEffect(() => {
     setApp(null);
@@ -58,7 +63,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     };
   }, [load]);
 
-  const currentApp = app && app.vmid === vmid ? app : null;
+  const currentApp = app && app.server === server && app.vmid === vmid ? app : null;
 
   const runCheck = useCallback(async (tag) => {
     if (!tag || !isAdmin || !currentApp?.listed || isManageOnly(currentApp)) return;
@@ -68,7 +73,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     setCheckError('');
     setCheck(null);
     try {
-      const res = await api.get(`/api/apps/${vmid}/check?tag=${encodeURIComponent(tag)}`);
+      const res = await api.get(`${apiBase}/check?tag=${encodeURIComponent(tag)}`);
       if (reqId !== checkReqRef.current) return;
       setCheck(res);
     } catch (err) {
@@ -77,7 +82,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     } finally {
       if (reqId === checkReqRef.current) setChecking(false);
     }
-  }, [vmid, isAdmin, currentApp]);
+  }, [apiBase, isAdmin, currentApp]);
 
   useEffect(() => {
     if (selectedTag && isAdmin && currentApp?.listed && !isManageOnly(currentApp)) runCheck(selectedTag);
@@ -102,7 +107,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     try {
       const id = makeOpId();
       await api.post('/api/queue', {
-        items: [{ id, vmid, tag: activeCheck.tag, digest: activeCheck.digest }],
+        items: [{ id, server, vmid, tag: activeCheck.tag, digest: activeCheck.digest }],
       });
       onNotify?.(`Started update for ${currentApp.name}.`, 'good');
       navigate(`/operations/${id}`);
@@ -116,7 +121,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
   if (!isAdmin) {
     return (
       <div>
-        <div className="crumb"><a href={`/apps/${vmid}`} onClick={(e) => { e.preventDefault(); navigate(`/apps/${vmid}`); }}>App</a> / Review</div>
+        <div className="crumb"><a href={appUrl} onClick={(e) => { e.preventDefault(); navigate(appUrl); }}>App</a> / Review</div>
         <Banner tone="info" title="Admin required">Only administrators can review and start updates.</Banner>
       </div>
     );
@@ -126,7 +131,8 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
     <div>
       <div className="crumb">
         <a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>Servers</a> /{' '}
-        <a href={`/apps/${vmid}`} onClick={(e) => { e.preventDefault(); navigate(`/apps/${vmid}`); }}>{currentApp?.name || vmid}</a> / Review
+        <a href={basePath} onClick={(e) => { e.preventDefault(); navigate(basePath); }}>{serverName}</a> /{' '}
+        <a href={appUrl} onClick={(e) => { e.preventDefault(); navigate(appUrl); }}>{currentApp?.name || vmid}</a> / Review
       </div>
 
       <div className="page-head">
@@ -156,7 +162,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
         <Banner
           tone="info"
           title="Manage only — no registry image"
-          action={<button type="button" className="btn sm" onClick={() => navigate(`/apps/${vmid}`)}>Back to app</button>}
+          action={<button type="button" className="btn sm" onClick={() => navigate(appUrl)}>Back to app</button>}
         >
           This app was added without a registry image, so version checks and updates are disabled. Power controls, console, charts, disks, and last backup remain available on the app page.
         </Banner>
@@ -166,7 +172,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
         <Banner
           tone="info"
           title="App not imported yet"
-          action={<button type="button" className="btn sm primary" onClick={() => navigate('/adopt')}>Import</button>}
+          action={<button type="button" className="btn sm primary" onClick={() => navigate(`/adopt?server=${encodeURIComponent(server)}`)}>Import</button>}
         >
           Import this container with a registry image before reviewing or starting updates.
         </Banner>
@@ -240,7 +246,7 @@ export function ReviewPage({ vmid, user, navigate, onNotify }) {
               <div className="confirm-bar">
                 <span />
                 <div className="row">
-                  <button type="button" className="btn" onClick={() => navigate(`/apps/${vmid}`)}>Cancel</button>
+                  <button type="button" className="btn" onClick={() => navigate(appUrl)}>Cancel</button>
                   <button type="button" className="btn primary" disabled={!canUpdate} onClick={startUpdate}>
                     {starting ? <><Spinner size={14} /> Starting…</> : 'Update'}
                   </button>

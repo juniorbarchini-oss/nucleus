@@ -43,10 +43,10 @@ export function ActivityPage({ id, overview, overviewError, onRefreshOverview, l
 
   const serverOps = useMemo(() => {
     if (!ops || !entry) return [];
-    return ops.filter((o) => (entry.kind === 'oci' ? !o.app : o.app?.host === entry.name));
+    return ops.filter((o) => (entry.kind === 'oci' ? (!o.app && o.server === entry.serverId) : o.app?.host === entry.name));
   }, [ops, entry]);
 
-  const fallbackLabel = id === 'proxmox' ? 'Proxmox' : id.replace(/^docker\//, '');
+  const fallbackLabel = id.startsWith('proxmox/') ? id.slice(8) : id.replace(/^docker\//, '');
   const basePath = entry?.path || serverBasePath(id);
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
 
