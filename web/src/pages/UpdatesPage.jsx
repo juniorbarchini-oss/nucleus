@@ -4,10 +4,12 @@ import { APP_NAME } from '../lib/brand.js';
 import { DASH, fmtOpOutcome, fmtTime } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { activeQueueItems, buildServerEntries, ociAppKey, ociAppPath, ociReviewPath, resolveAppColor } from '../lib/servers.js';
+import { hasPendingSystemItems, systemPath, systemPlaceLabel, systemStatus } from '../lib/systems.js';
 import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, checkAllSummary, describeNucleusUpdate, updatesEmptyCopy,
 } from '../lib/version.js';
 import { BrandLogo, Icon } from '../components/Icons.jsx';
+import { RestartSystemModal, SystemCountText, SystemStatusPill } from '../components/SystemUi.jsx';
 import { Banner, CopyButton, EmptyState, Spinner } from '../components/Ui.jsx';
 
 export function UpdatesPage({ overview, overviewError, user, version, onRefresh, onVersionUpdated, navigate, onNotify }) {
@@ -15,8 +17,18 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
   const [picked, setPicked] = useState([]);
   const [checking, setChecking] = useState(false);
   const [queuing, setQueuing] = useState(false);
+  const [updatingSysId, setUpdatingSysId] = useState(null);
+  const [restartTarget, setRestartTarget] = useState(null);
+  const [restartingSys, setRestartingSys] = useState(false);
+  const [restartError, setRestartError] = useState('');
 
   const entries = useMemo(() => buildServerEntries(overview), [overview]);
+  const systems = useMemo(
+    () => (Array.isArray(overview?.systems) ? [...overview.systems].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))) : []),
+    [overview?.systems],
+  );
+  const sysHasPending = useMemo(() => hasPendingSystemItems(systems), [systems]);
+  const serverNames = useMemo(() => new Map((overview?.servers || []).map((s) => [s.id, s.name])), [overview?.servers]);
   const [opsById, setOpsById] = useState(() => new Map());
   const [opsLoaded, setOpsLoaded] = useState(false);
 
@@ -141,16 +153,50 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
   const checkVersions = async () => {
     setChecking(true);
     try {
-      // The apps and Nucleus itself: if one of the two fails, the other still counts.
-      const [apps, own] = await Promise.allSettled([api.post('/api/versions/check', {}), api.post('/api/version/check', { program: false })]);
+      // Apps, Nucleus itself, and Debian systems: if one fails, the others still count.
+      const [apps, own, sysRes] = await Promise.allSettled([
+        api.post('/api/versions/check', {}),
+        api.post('/api/version/check', { program: false }),
+        api.post('/api/systems/check', {}),
+      ]);
       if (own.status === 'fulfilled') onVersionUpdated?.(own.value);
-      const { text, tone } = checkAllSummary(apps, own);
+      const { text, tone } = checkAllSummary(apps, own, sysRes);
       onNotify?.(text, tone);
       await onRefresh?.();
     } catch (err) {
       onNotify?.(err.message, 'bad');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const startSystemUpdate = async (sys) => {
+    if (!isAdmin || updatingSysId || restartingSys) return;
+    const opId = makeOpId();
+    setUpdatingSysId(sys.id);
+    try {
+      await api.post(`/api/systems/${encodeURIComponent(sys.id)}/update`, { id: opId });
+      await onRefresh?.();
+      navigate(`/operations/${opId}`);
+    } catch (err) {
+      onNotify?.(err.message, 'bad');
+      setUpdatingSysId(null);
+    }
+  };
+
+  const confirmSystemRestart = async (confirm) => {
+    if (!isAdmin || !restartTarget || restartingSys) return;
+    const opId = makeOpId();
+    setRestartingSys(true);
+    setRestartError('');
+    try {
+      await api.post(`/api/systems/${encodeURIComponent(restartTarget.id)}/restart`, { id: opId, confirm });
+      setRestartTarget(null);
+      await onRefresh?.();
+      navigate(`/operations/${opId}`);
+    } catch (err) {
+      setRestartError(err.message);
+      setRestartingSys(false);
     }
   };
 
@@ -347,7 +393,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
           )}
         </section>
 
-        {overview && ready.length === 0 && manual.length === 0 && failedSources.length === 0 && (
+        {overview && ready.length === 0 && manual.length === 0 && !sysHasPending && failedSources.length === 0 && (
           <EmptyState
             icon={<Icon.Check />}
             title={emptyCopy.title}
@@ -355,7 +401,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
           />
         )}
 
-        {ready.length === 0 && manual.length === 0 && failedSources.length > 0 && (
+        {ready.length === 0 && manual.length === 0 && !sysHasPending && failedSources.length > 0 && (
           <EmptyState
             icon={<Icon.Warn />}
             title="Could not confirm all servers are up to date"
@@ -513,6 +559,84 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
           </section>
         )}
 
+        {systems.length > 0 && (
+          <section className="surface panel p3-table-panel" aria-label="Debian systems">
+            <div className="panel-head" style={{ padding: '10px 0 2px' }}>
+              <h2>Debian systems</h2>
+              <span className="pill">{systems.length}</span>
+            </div>
+            <div className="p3-table-scroll">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>System</th>
+                    <th>Where</th>
+                    <th>Updates</th>
+                    <th>Status</th>
+                    <th className="r">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {systems.map((sys) => {
+                    const st = systemStatus(sys);
+                    const to = systemPath(sys.id);
+                    const busyRow = updatingSysId === sys.id || (restartingSys && restartTarget?.id === sys.id);
+                    return (
+                      <tr key={sys.id} className={!st.running ? 'stopped' : ''}>
+                        <td>
+                          <a className="row-link" href={to} onClick={go(to)}>
+                            <span className="sw" style={{ background: 'var(--other-bar)' }} />
+                            {sys.name}
+                          </a>
+                          <span className="pill sys-badge" style={{ marginLeft: 8 }}>{sys.host ? 'Host' : 'Debian'}</span>
+                        </td>
+                        <td className="small muted">
+                          {systemPlaceLabel(sys, serverNames.get(sys.server) || sys.server)}
+                        </td>
+                        <td className="small">
+                          <SystemCountText system={sys} />
+                          {st.error && <div className="xs muted mt-4">{st.error}</div>}
+                        </td>
+                        <td>
+                          <SystemStatusPill system={sys} />
+                        </td>
+                        <td className="r">
+                          <div className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                            {isAdmin && st.canRestart && (
+                              <button
+                                type="button"
+                                className="btn sm warn"
+                                disabled={busyRow || Boolean(updatingSysId) || restartingSys}
+                                onClick={() => { setRestartError(''); setRestartTarget(sys); }}
+                              >
+                                Restart
+                              </button>
+                            )}
+                            {isAdmin && st.canUpdate ? (
+                              <button
+                                type="button"
+                                className="btn sm primary"
+                                disabled={busyRow || Boolean(updatingSysId) || restartingSys}
+                                onClick={() => startSystemUpdate(sys)}
+                              >
+                                {updatingSysId === sys.id ? <><Spinner size={13} /> Starting…</> : 'Update'}
+                              </button>
+                            ) : (
+                              <a className="btn sm ghost" href={to} onClick={go(to)}>
+                                {st.op && sys.operation?.id ? 'Log' : 'Open'}
+                              </a>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {visibleQueue.length > 0 && (
           <section className="surface panel">
             <div className="panel-head"><h2>Update queue</h2></div>
@@ -573,6 +697,15 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
           </div>
         </div>
       )}
+      <RestartSystemModal
+        open={Boolean(restartTarget)}
+        system={restartTarget}
+        version={version}
+        busy={restartingSys}
+        error={restartError}
+        onClose={() => { if (!restartingSys) setRestartTarget(null); }}
+        onConfirm={confirmSystemRestart}
+      />
     </div>
   );
 }

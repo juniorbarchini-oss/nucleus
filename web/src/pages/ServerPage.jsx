@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { DASH, fmtBytes, fmtClock, fmtCpu, fmtOpKind, fmtTime, fmtUptime, isNum, pctOf } from '../lib/format.js';
 import { buildServerEntries, nextSlowExpiryMs, serverBasePath } from '../lib/servers.js';
+import { findSystemForDockerHost, opBelongsToServer, systemsForProxmox } from '../lib/systems.js';
 import { Crumbs, ServerGlyph, StatusDot, TriBar } from '../components/StorageUi.jsx';
+import { DockerSystemCard } from '../components/SystemUi.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState } from '../components/Ui.jsx';
 
-export function ServerPage({ id, overview, overviewError, onRefreshOverview, storage, navigate }) {
+export function ServerPage({ id, overview, overviewError, onRefreshOverview, storage, version, user, onNotify, navigate }) {
+  const isAdmin = user?.role === 'admin';
   const [ops, setOps] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -79,10 +82,13 @@ export function ServerPage({ id, overview, overviewError, onRefreshOverview, sto
     statusText = `${issueCount} issue${issueCount === 1 ? '' : 's'}`;
   }
 
-  const appsTitle = entry.kind === 'oci' ? 'OCI containers' : 'Docker';
+  const hostSystem = entry.kind === 'docker' ? findSystemForDockerHost(overview?.systems, entry.name) : null;
+  const pveDebianSystems = entry.kind === 'oci' ? systemsForProxmox(overview?.systems, entry.serverId) : [];
+  const appsTitle = entry.kind === 'oci' ? (pveDebianSystems.length ? 'Containers' : 'OCI containers') : 'Docker';
   const appLabel = entry.kind === 'oci' ? 'OCI' : 'Docker';
   const totalUpd = entry.updates + entry.manualUpdates;
-  const serverOps = (ops || []).filter((op) => (entry.kind === 'oci' ? (!op.app && op.server === entry.serverId) : op.app?.host === entry.name));
+  const debianUpd = pveDebianSystems.filter((s) => Number(s.waiting || 0) > 0 || s.broken).length;
+  const serverOps = (ops || []).filter((op) => opBelongsToServer(op, entry));
   const lastOp = serverOps[0] || null;
   const basePath = entry.path || serverBasePath(entry.id);
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
@@ -190,11 +196,11 @@ export function ServerPage({ id, overview, overviewError, onRefreshOverview, sto
           </div>
           <p className="muted">
             {entry.kind === 'oci'
-              ? `${entry.stopped} stopped`
+              ? `${entry.stopped} stopped${pveDebianSystems.length ? ` · ${pveDebianSystems.length} Debian` : ''}`
               : `${entry.stacks} stack${entry.stacks === 1 ? '' : 's'}`}
             {' · '}
-            {totalUpd > 0 ? (
-              <strong style={{ color: 'var(--warn)' }}>{totalUpd} update{totalUpd === 1 ? '' : 's'}</strong>
+            {totalUpd + debianUpd > 0 ? (
+              <strong style={{ color: 'var(--warn)' }}>{totalUpd + debianUpd} update{totalUpd + debianUpd === 1 ? '' : 's'}</strong>
             ) : (
               'All up to date'
             )}
@@ -223,6 +229,19 @@ export function ServerPage({ id, overview, overviewError, onRefreshOverview, sto
           <div className="p3-portal-foot"><span>Open Activity</span><span>→</span></div>
         </a>
       </div>
+
+      {hostSystem && (
+        <div className="mt-16">
+          <DockerSystemCard
+            system={hostSystem}
+            version={version}
+            isAdmin={isAdmin}
+            navigate={navigate}
+            onNotify={onNotify}
+            onRefresh={onRefreshOverview}
+          />
+        </div>
+      )}
     </div>
   );
 }

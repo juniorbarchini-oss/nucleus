@@ -32,6 +32,8 @@ import { ResourcesPage } from './pages/ResourcesPage.jsx';
 import { NewAppPage } from './pages/NewAppPage.jsx';
 import { AdoptPage } from './pages/AdoptPage.jsx';
 import { SettingsPage } from './pages/SettingsPage.jsx';
+import { SystemPage } from './pages/SystemPage.jsx';
+import { systemDockerHost } from './lib/systems.js';
 
 function readInitialTheme() {
   try {
@@ -197,12 +199,21 @@ export function App() {
     loadVersion();
   }, [appState?.user?.name, loadVersion]);
 
-  // Also watch active self-updates reported via overview even if the page wasn't opened from Review.
+  // Also watch active self-updates (and restarts of Nucleus's own Docker host) reported via overview.
   useEffect(() => {
-    if (!overview?.docker) return;
-    const active = overview.docker.find((a) => a.self && a.operation && !a.operation.outcome);
+    const active = overview?.docker?.find((a) => a.self && a.operation && !a.operation.outcome);
     if (active && isSelfUpdateTarget({ ...active.operation, app: { host: active.host, name: active.name }, containers: [active.name] }, overview, version)) {
       beginSelfRestartWatch({ opId: active.operation.id, host: active.host, name: active.name, fromVersion: version?.current ?? null });
+      return;
+    }
+    const selfHost = version?.self?.host;
+    if (selfHost && Array.isArray(overview?.systems)) {
+      const restartingSelf = overview.systems.find(
+        (s) => s.host === selfHost && s.operation?.kind === 'system-restart' && !s.operation.outcome,
+      );
+      if (restartingSelf) {
+        beginSelfRestartWatch({ opId: restartingSelf.operation.id, host: selfHost, name: version.self.name || selfHost, fromVersion: version?.current ?? null });
+      }
     }
   }, [overview, version, beginSelfRestartWatch]);
 
@@ -431,6 +442,7 @@ export function App() {
       <HomePage
         overview={overview}
         storage={storage}
+        version={version}
         user={appState.user}
         loading={overviewLoading}
         error={overviewError}
@@ -446,6 +458,9 @@ export function App() {
         overviewError={overviewError}
         onRefreshOverview={loadOverview}
         storage={storage}
+        version={version}
+        user={appState.user}
+        onNotify={notify}
         navigate={navigate}
       />
     );
@@ -538,6 +553,19 @@ export function App() {
         onRefreshOverview={loadOverview}
       />
     );
+  } else if (route.page === 'system') {
+    body = (
+      <SystemPage
+        key={route.system}
+        systemId={route.system}
+        overview={overview}
+        version={version}
+        user={appState.user}
+        navigate={navigate}
+        onNotify={notify}
+        onRefreshOverview={loadOverview}
+      />
+    );
   } else if (route.page === 'docker') {
     body = (
       <DockerPage
@@ -587,8 +615,10 @@ export function App() {
         user={appState.user}
         navigate={navigate}
         onNotify={notify}
-        onSelfOpSeen={beginSelfRestartWatch}
+        onRefreshOverview={loadOverview}
+        onSelfOpSeen={(info) => beginSelfRestartWatch(info)}
         onSelfOpDone={finishSelfRestartWatch}
+        isSystemSelfHost={(sysId) => Boolean(version?.self?.host && systemDockerHost(sysId) === version.self.host)}
       />
     );
   } else if (route.page === 'operations') {

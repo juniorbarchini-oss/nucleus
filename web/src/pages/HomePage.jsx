@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { DASH, fmtBytes, fmtClock, fmtUptime, isNum } from '../lib/format.js';
 import { buildServerEntries, nextSlowExpiryMs, serverGaugeData } from '../lib/servers.js';
+import { findSystemForDockerHost, systemAttentionItems, systemsPendingCount } from '../lib/systems.js';
 import { GaugeRing } from '../components/Charts.jsx';
 import { ServerGlyph, StatusDot } from '../components/StorageUi.jsx';
+import { SystemCountText, SystemStatusPill } from '../components/SystemUi.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState, LoadingCards } from '../components/Ui.jsx';
 
@@ -49,9 +51,25 @@ export function HomePage({ overview, storage, user, loading, error, onRefresh, n
 
   const entries = useMemo(() => buildServerEntries(overview, storage, nowMs), [overview, storage, nowMs]);
 
-  const badProblems = useMemo(() => entries.flatMap((e) => e.problems.filter((p) => p.severity === 'bad')), [entries]);
-  const warnProblems = useMemo(() => entries.flatMap((e) => e.problems.filter((p) => p.severity === 'warn')), [entries]);
-  const totalMinorUpdates = useMemo(() => entries.reduce((sum, e) => sum + e.updates, 0), [entries]);
+  const sysAttention = useMemo(() => systemAttentionItems(overview?.systems), [overview?.systems]);
+  const badProblems = useMemo(
+    () => [
+      ...entries.flatMap((e) => e.problems.filter((p) => p.severity === 'bad')),
+      ...sysAttention.filter((p) => p.severity === 'bad'),
+    ],
+    [entries, sysAttention],
+  );
+  const warnProblems = useMemo(
+    () => [
+      ...entries.flatMap((e) => e.problems.filter((p) => p.severity === 'warn')),
+      ...sysAttention.filter((p) => p.severity === 'warn'),
+    ],
+    [entries, sysAttention],
+  );
+  const totalMinorUpdates = useMemo(
+    () => entries.reduce((sum, e) => sum + e.updates, 0) + systemsPendingCount(overview?.systems),
+    [entries, overview?.systems],
+  );
   const manualList = useMemo(() => {
     const out = [];
     for (const e of entries) {
@@ -189,6 +207,7 @@ export function HomePage({ overview, storage, user, loading, error, onRefresh, n
               noteLine = s.hostLate ? 'Console helper slow' : 'Console helper not answering';
             }
             const diskTitle = diskStamp ? `From Storage, measured ${fmtClock(s.storageAt).slice(0, 5)}` : undefined;
+            const hostSys = s.kind === 'docker' ? findSystemForDockerHost(overview?.systems, s.name) : null;
 
             return (
               <a
@@ -208,6 +227,13 @@ export function HomePage({ overview, storage, user, loading, error, onRefresh, n
                     <div className="p3-band-sub">
                       {s.label}{s.uptime !== null && !s.offline ? ` · up ${fmtUptime(s.uptime)}` : ''}
                     </div>
+                    {hostSys && (
+                      <div className="home-sys-row">
+                        <span className="pill sys-badge">Debian</span>
+                        <SystemCountText system={hostSys} />
+                        {hostSys.restart && <SystemStatusPill system={hostSys} />}
+                      </div>
+                    )}
                     {noteLine && <div className="p3-band-note">{noteLine}</div>}
                   </div>
                 </div>
@@ -244,7 +270,7 @@ export function HomePage({ overview, storage, user, loading, error, onRefresh, n
                   {totalUpd > 0 ? (
                     <span className="pill warn">{totalUpd} update{totalUpd === 1 ? '' : 's'}</span>
                   ) : (
-                    <span className="small muted">Up to date</span>
+                    <span className="small muted">{hostSys && (hostSys.waiting > 0 || hostSys.broken || hostSys.restart) ? 'Docker up to date' : 'Up to date'}</span>
                   )}
                   <span className="p3-arrow">Open server →</span>
                 </div>

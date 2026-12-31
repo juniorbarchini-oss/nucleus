@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, makeOpId } from '../lib/api.js';
 import { COPY_FAILED_MSG, copyText } from '../lib/clipboard.js';
 import {
-  COPY_FRESH_MS, DASH, DOWNTIME_STEPS, OP_STEPS, OUTCOME_TONE, RETURN_STEPS, decideRecoveryCopy, extractRecoveryCommands, fmtClock, fmtDurationSec, fmtOpKind, fmtOpOutcome, fmtOpStep, fmtTime, offlineTime, orDash, pageOfOp, placeOfOp, shouldShowQueue,
+  COPY_FRESH_MS, DASH, DOWNTIME_STEPS, OP_STEPS, OUTCOME_TONE, RETURN_STEPS, decideRecoveryCopy, extractRecoveryCommands, fmtClock, fmtDurationSec, fmtOpKind, fmtOpOutcome, fmtOpStep, fmtTime, offlineTime, pageOfOp, placeOfOp, shouldShowQueue,
 } from '../lib/format.js';
+import { systemNeedsRestartAfterOp, systemStatus } from '../lib/systems.js';
 import { Icon } from '../components/Icons.jsx';
+import { RestartSystemModal, SystemRestartBanner } from '../components/SystemUi.jsx';
 import { Banner, CopyButton } from '../components/Ui.jsx';
 import { isSelfUpdateTarget } from '../lib/version.js';
 
-export function OperationPage({ opId, overview, version, liveBus, user, navigate, onNotify, onSelfOpSeen, onSelfOpDone }) {
+export function OperationPage({ opId, overview, version, liveBus, user, navigate, onNotify, onRefreshOverview, onSelfOpSeen, onSelfOpDone, isSystemSelfHost }) {
   const isAdmin = user?.role === 'admin';
   const [op, setOp] = useState(null);
   const [events, setEvents] = useState([]);
@@ -19,6 +21,9 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
   const [copiedCmds, setCopiedCmds] = useState(false);
   const [lastVerifiedAt, setLastVerifiedAt] = useState(null);
   const [readyToCopy, setReadyToCopy] = useState(false);
+  const [restartOpen, setRestartOpen] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState('');
   const logRef = useRef(null);
   const cmdCopyBtnRef = useRef(null);
   const eventsMapRef = useRef(new Map());
@@ -109,7 +114,7 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
     return () => clearInterval(t);
   }, [op]);
 
-  // Track active self-updates so losing connection switches cleanly to the restart screen.
+  // Track active self-updates (and restarts of Nucleus's own Docker host) so losing connection switches cleanly to the restart screen.
   useEffect(() => {
     if (!op) return;
     if (op.outcome) {
@@ -121,13 +126,20 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
         name: version?.self?.name || op.name || op.app?.name || '',
         fromVersion: version?.current ?? null,
       });
+    } else if (op.kind === 'system-restart' && op.system && isSystemSelfHost?.(op.system)) {
+      onSelfOpSeen?.({
+        opId: op.id,
+        host: version?.self?.host || '',
+        name: version?.self?.name || op.name || '',
+        fromVersion: version?.current ?? null,
+      });
     }
-  }, [op, overview, version, onSelfOpSeen, onSelfOpDone]);
+  }, [op, overview, version, onSelfOpSeen, onSelfOpDone, isSystemSelfHost]);
 
   // While an operation is unresolved needs-attention and the tab is visible,
   // poll GET /api/operations/:id every 5s and immediately when returning to the tab
   // so an external `oci-console resolve` hides stale recovery commands.
-  const isUnresolvedAttention = op?.outcome === 'needs-attention' && !op?.resolved && !op?.app; // nothing on a Docker host resolves it later
+  const isUnresolvedAttention = op?.outcome === 'needs-attention' && !op?.resolved && !op?.app && !op?.system;
   useEffect(() => {
     if (!isUnresolvedAttention) return undefined;
     const poll = () => {
@@ -245,10 +257,34 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
   };
 
   const isDeleteOp = op?.kind === 'delete';
+  const isSystemUpdateOp = op?.kind === 'system-update';
+  const isSystemRestartOp = op?.kind === 'system-restart';
+  const isSystemOp = Boolean(op?.system);
   const isDeleted = isDeleteOp && op?.outcome === 'deleted';
+  const sysObj = useMemo(
+    () => (op?.system ? (overview?.systems || []).find((s) => s.id === op.system) || null : null),
+    [op?.system, overview?.systems],
+  );
+  const restartAfterUpdate = systemNeedsRestartAfterOp(op, sysObj);
   const baseSteps = OP_STEPS[op?.kind] || OP_STEPS.update;
   const returned = RETURN_STEPS.filter((s) => op?.step === s || events.some((e) => e.step === s)).join(' ');
   const steps = useMemo(() => [...baseSteps, ...returned.split(' ').filter(Boolean)], [baseSteps, returned]);
+
+  const confirmRestart = async (confirm) => {
+    if (!isAdmin || !sysObj || restarting) return;
+    const newOpId = makeOpId();
+    setRestarting(true);
+    setRestartError('');
+    try {
+      await api.post(`/api/systems/${encodeURIComponent(sysObj.id)}/restart`, { id: newOpId, confirm });
+      setRestartOpen(false);
+      await onRefreshOverview?.();
+      navigate(`/operations/${newOpId}`);
+    } catch (err) {
+      setRestartError(err.message);
+      setRestarting(false);
+    }
+  };
 
   const seenSteps = useMemo(() => new Set(events.map((e) => e.step)), [events]);
   const curIdx = op?.step ? steps.indexOf(op.step) : -1;
@@ -284,7 +320,7 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
   }
 
   const stepState = (stepKey, idx) => {
-    if (op.outcome === 'needs-attention' && op.step === stepKey) return 'failed';
+    if ((op.outcome === 'needs-attention' || op.outcome === 'failed') && op.step === stepKey) return 'failed';
     if ((op.outcome === 'rolled-back' || op.outcome === 'removed' || op.outcome === 'reverted') && RETURN_STEPS.includes(stepKey)) return 'rolled';
     if (!op.outcome && op.step === stepKey) return 'active';
     if (op.outcome && seenSteps.has(stepKey)) return 'done';
@@ -309,17 +345,17 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
           </p>
         </div>
         <div className="page-actions">
-          {!isDeleteOp && (
+          {!isDeleteOp && !isSystemUpdateOp && (
             <div className={`downtime-box ${isOfflineNow ? 'offline' : 'online'}`}>
               <Icon.Clock />
-              <span>{isOfflineNow ? 'App offline' : 'Downtime'}</span>
+              <span>{isOfflineNow ? (isSystemRestartOp ? 'System offline' : 'App offline') : 'Downtime'}</span>
               <span className="mono">{offlineSec !== null ? fmtDurationSec(offlineSec) : op.outcome === 'untouched' ? '0s' : DASH}</span>
             </div>
           )}
           {isDeleted ? (
             <button type="button" className="btn primary" onClick={() => navigate('/')}>Back to Containers</button>
           ) : pageOfOp(op) && (
-            <button type="button" className="btn" onClick={() => navigate(pageOfOp(op))}>Open app</button>
+            <button type="button" className="btn" onClick={() => navigate(pageOfOp(op))}>{isSystemOp ? 'Open system' : 'Open app'}</button>
           )}
         </div>
       </div>
@@ -343,13 +379,42 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
         </section>
       )}
 
+      {isSystemUpdateOp && op.outcome === 'updated' && restartAfterUpdate === true && (
+        sysObj?.restart ? (
+          <div className="mb-12">
+            <SystemRestartBanner
+              system={sysObj}
+              version={version}
+              isAdmin={isAdmin}
+              busy={restarting}
+              onRestart={systemStatus(sysObj).canRestart ? () => { setRestartError(''); setRestartOpen(true); } : null}
+              onOpen={pageOfOp(op) ? () => navigate(pageOfOp(op)) : null}
+            />
+          </div>
+        ) : (
+          <Banner
+            tone="warn"
+            title={`${op.name || op.system} was not restarted`}
+            action={pageOfOp(op) && <button type="button" className="btn sm warn" onClick={() => navigate(pageOfOp(op))}>Open system</button>}
+          >
+            Packages were installed, but the system was not restarted automatically. Restart it to finish using the new version.
+          </Banner>
+        )
+      )}
+
+      {isSystemRestartOp && !op.outcome && isSystemSelfHost?.(op.system) && (
+        <Banner tone="info" title="Nucleus runs on this host">
+          This page will pause briefly while {op.name || op.system} restarts and reconnect when it comes back.
+        </Banner>
+      )}
+
       {op.kept?.length > 0 && (
         <Banner tone="warn" title="Folders kept for you to look at">
           They may have data that is not in the app. Nothing removes them but you: <span className="mono break-all">{op.kept.join(', ')}</span>
         </Banner>
       )}
 
-      {op.outcome === 'needs-attention' && !op.resolved && !op.app && (
+      {op.outcome === 'needs-attention' && !op.resolved && !op.app && !op.system && (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-title">Host recovery commands</div>
           <p className="small muted">
@@ -393,9 +458,9 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
           {steps.map((s, idx) => {
             const st = stepState(s, idx);
             return (
-              <div key={s} className={`phase-seg ${st} ${!isDeleteOp && DOWNTIME_STEPS.has(s) ? 'downtime-mark' : ''}`}>
+              <div key={s} className={`phase-seg ${st} ${!isDeleteOp && (DOWNTIME_STEPS.has(s) || (isSystemRestartOp && s === 'restart')) ? 'downtime-mark' : ''}`}>
                 <span className="p-bar" />
-                <span className="p-lbl">{op.app ? fmtOpStep(op.kind, s) : s}</span>
+                <span className="p-lbl">{op.app || op.system ? fmtOpStep(op.kind, s) : s}</span>
               </div>
             );
           })}
@@ -411,7 +476,11 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
                 const st = stepState(s, idx);
                 const stepDesc = isDeleteOp
                   ? ({ check: 'preflight', backup: 'protected backup', destroy: 'irreversible', cleanup: 'console record' }[s] || '')
-                  : (DOWNTIME_STEPS.has(s) ? 'offline window' : 'online');
+                  : isSystemUpdateOp
+                    ? 'live output'
+                    : isSystemRestartOp
+                      ? 'offline until back'
+                      : (DOWNTIME_STEPS.has(s) ? 'offline window' : 'online');
                 return (
                   <li key={s} className={`step-item ${st}`}>
                     <span className="step-node">{st === 'done' ? '✓' : st === 'failed' ? '!' : idx + 1}</span>
@@ -498,6 +567,16 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
           </aside>
         )}
       </div>
+
+      <RestartSystemModal
+        open={restartOpen}
+        system={sysObj}
+        version={version}
+        busy={restarting}
+        error={restartError}
+        onClose={() => { if (!restarting) setRestartOpen(false); }}
+        onConfirm={confirmRestart}
+      />
     </div>
   );
 }
