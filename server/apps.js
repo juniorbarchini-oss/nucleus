@@ -68,6 +68,7 @@ export function makeApps({ connection, versions, now = Date.now, patience = PATI
 
   const LATE = { pve: 'Proxmox is taking too long to answer.', host: 'The host program is taking too long to answer.' };
   const trouble = {};
+  const late = (key, error = trouble[key]) => error === LATE[key] && holds(kept.get(key)?.at, now());
   const speeds = new Map(); // vmid -> last counters
   function speed(row) {
     const before = speeds.get(row.vmid);
@@ -146,7 +147,7 @@ export function makeApps({ connection, versions, now = Date.now, patience = PATI
     }
     if (mine === turn) trouble[key] = error;
     const at = kept.get(key)?.at;
-    return { asOf: at ? new Date(at).toISOString() : null, error, late: error === LATE[key] && holds(at, now()) };
+    return { asOf: at ? new Date(at).toISOString() : null, error, late: late(key, error) };
   }
 
   function join(row, host) {
@@ -186,7 +187,8 @@ export function makeApps({ connection, versions, now = Date.now, patience = PATI
     overview,
     listed: () => last('host')?.apps ?? [],
     only: () => last('host')?.only ?? null,
-    connected: () => trouble.pve === null && trouble.host === null, // as of the last reading
+    // As of the last reading. A slow answer is not a disconnection.
+    connected: () => ['pve', 'host'].every((key) => trouble[key] === null || late(key)),
     forget: () => { turn += 1; kept.clear(); speeds.clear(); for (const key of Object.keys(trouble)) delete trouble[key]; }, // another server
     async one(vmid) {
       const row = await container(vmid);

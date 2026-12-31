@@ -511,6 +511,7 @@ export function App() {
         overview={overview}
         overviewError={overviewError}
         user={appState.user}
+        version={version}
         onRefresh={loadOverview}
         onVersionUpdated={setVersion}
         navigate={navigate}
