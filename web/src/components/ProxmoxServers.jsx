@@ -136,14 +136,17 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
     try {
       const payload = buildConnectPayload({ probe, port, targetId });
       const res = await api.post('/api/servers', payload);
-      if (mine !== flowTurn.current) return;
+      setByHand(null); // that command would now take out the new key
+      if (mine !== flowTurn.current) {
+        await load();
+        return;
+      }
       if (res.warnings?.length) {
         onNotify?.(`Connected to ${res.name} with warnings.`, 'warn');
         setNotice(res.warnings.join(' · '));
       } else {
         onNotify?.(`Connected to ${res.name}.`, 'good');
       }
-      setByHand(null); // that command would now take out the new key
       resetForm('add', null);
       if (res.warnings?.length) setNotice(res.warnings.join(' · '));
       await load();
@@ -279,7 +282,7 @@ export function ProxmoxServers({ overview, onNotify, onChanged }) {
             <span>{meta.title}</span>
           </span>
           {(meta.mode === 'reconnect' || probe) && (
-            <button type="button" className="btn sm ghost" onClick={openAdd}>
+            <button type="button" className="btn sm ghost" disabled={busy === 'connect'} onClick={openAdd}>
               {meta.mode === 'reconnect' ? 'Cancel reconnect' : 'Start over'}
             </button>
           )}
