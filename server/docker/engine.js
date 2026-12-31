@@ -6,7 +6,7 @@ import { within } from '../limit.js';
 const PATIENCE = 6000; // how long a list waits for a host
 const AGAIN = 60000; // how often an operation without anybody working on it is taken up
 
-export function makeDockerEngine({ hosts, live, now = Date.now, patience = PATIENCE }) {
+export function makeDockerEngine({ hosts, live, held = () => false, now = Date.now, patience = PATIENCE }) {
   const looked = new Map(); // host -> when it was asked for what a cut left halfway
   const sources = new Map();
 
@@ -19,6 +19,7 @@ export function makeDockerEngine({ hosts, live, now = Date.now, patience = PATIE
 
   async function begin(host, verb, id, wanted) {
     const link = hosts.link(host);
+    if (held(host)) throw new Problem(409, `${host} itself is being updated or restarted. Try again when it ends.`);
     live.claim(id, source(host));
     try {
       const { operation } = await link.ask(verb, [id], wanted);

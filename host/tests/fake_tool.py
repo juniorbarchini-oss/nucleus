@@ -191,6 +191,8 @@ def pct(args):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             die("container did not stop")
         ct.flag.unlink()
+    elif verb == "reboot":
+        ct.unlocked()
     elif verb == "set":
         ct.unlocked()
         if opts == {"delete": "description"}:

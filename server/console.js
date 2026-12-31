@@ -10,7 +10,9 @@ import { HEADERS } from './guard.js';
 import { searchImages } from './hub.js';
 import { within } from './limit.js';
 import { goodId, makeLive } from './live.js';
+import { makeNotify } from './notify.js';
 import { makeProxmox, proxmoxRoutes } from './proxmox.js';
+import { makeSystems } from './systems.js';
 import { makeUsage } from './usage.js';
 import { makeVersions, newerMinor } from './versions.js';
 import { makeProbe } from './docker/probe.js';
@@ -20,7 +22,7 @@ import { makeStorage, ofDocker, ofProxmox } from './storage.js';
 // By hand, when the server did not answer.
 const LEAVE = 'sed -i "\\#oci-console remote\\\" #d" "$(readlink -f /root/.ssh/authorized_keys)"; rm -f /etc/oci-console/token; pveum user token remove oci-console@pve console';
 const BACKLOG = 4 << 20; // a page that stops reading is cut; it reconnects by itself
-export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {} }) {
+export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {}, system = {} }) {
   const connections = makeConnections({ store });
   const servers = new Map(); // ID -> all about that Proxmox server
   const leaving = new Set(); // servers that take no more orders
@@ -57,13 +59,18 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     store,
     name: (id, vmid) => servers.get(id)?.apps.listed().find((a) => a.vmid === vmid)?.name ?? String(vmid),
     onEnd: (op) => {
+      if (op.system) return show();
       if (op.app) dockerApps.changed(op.app.host);
       else servers.get(op.server)?.apps.changed(op.vmid);
       storage.changed(op.app ? `docker/${op.app.host}` : `proxmox/${op.server}`);
       show();
     },
   });
-  const dockerEngine = makeDockerEngine({ hosts: dockerHosts, live, ...docker.engine });
+  const dockerEngine = makeDockerEngine({ hosts: dockerHosts, live, held: (host) => systems.busy(host), ...docker.engine });
+  const notify = makeNotify({ store, ...system.notify });
+  const systems = makeSystems({
+    store, live, docker: dockerHosts, proxmox: () => every().filter((s) => !leaving.has(s.id)), notify, taken: (host) => dockerEngine.busy(host), changed: () => show(), ...system,
+  });
   const storage = makeStorage({
     store,
     proxmox: () => every().map((s) => ({ id: s.id, name: s.name(), place: s.connection.server().hostKey, busy: live.busy(s.id), measure: () => ofProxmox(s.link()) })),
@@ -106,7 +113,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const apps = seen.flatMap((s) => s.apps);
     live.notice(apps);
     return {
-      at, servers: seen.map(({ id, server, host }) => ({ id, ...server, host })), apps, docker: containers,
+      at, servers: seen.map(({ id, server, host }) => ({ id, ...server, host })), apps, docker: containers, systems: systems.list(),
       sources: { proxmox: Object.fromEntries(seen.map((s) => [s.id, s.sources])), docker: sources }, queue: live.queue(),
     };
   }
@@ -136,6 +143,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       await Promise.all([...every().map((s) => () => s.lookWhenDue()), lookAtDocker].map((look) => look().catch((e) => console.error(e))));
       looking = false;
     }, 10 * 60000),
+    setInterval(() => { systems.look().catch((e) => console.error(e)); }, 10 * 60000), // also by itself
     setInterval(() => { storage.look().catch((e) => console.error(e)); }, 10 * 60000), // by itself: it may take longer than a round
   ];
   timers.push(setInterval(() => {
@@ -145,10 +153,11 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   // The first look waits a little: right after an update, the host is still ending it.
   timers.push(setTimeout(() => {
     if (releases.due()) releases.check();
-    checkPrograms().catch((e) => console.error(e));
+    checkPrograms().catch((e) => console.error(e)).then(() => systems.look()).catch((e) => console.error(e));
   }, 60000));
   timers.forEach((timer) => timer.unref());
   live.resume();
+  systems.resume();
   dockerApps.overview().catch((e) => console.error(e)); // and what the Docker hosts were doing
 
   function forget(id) {
@@ -186,7 +195,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const s = servers.get(params.server);
     if (!s) throw new Problem(404, 'There is no such server.');
     if (connecting) throw new Problem(409, 'Another connection is being prepared.');
-    if (live.busy(s.id)) throw new Problem(409, `An operation is running or waiting on ${s.name()}. Try again when it ends.`);
+    if (live.busy(s.id) || systems.busyOn(s.id)) throw new Problem(409, `An operation is running or waiting on ${s.name()}. Try again when it ends.`);
     connecting = true;
     leaving.add(s.id);
     try {
@@ -210,7 +219,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   });
   unusedRoutes(route, { hosts: dockerHosts, engine: dockerEngine, changed: (host) => storage.changed(`docker/${host}`), looking: (host) => storage.looking(host) });
 
-  dockerRoutes(route, { hosts: dockerHosts, apps: dockerApps, engine: dockerEngine, versions: dockerVersions, show, tags: tags.list, probe, own: IMAGE });
+  dockerRoutes(route, { hosts: dockerHosts, apps: dockerApps, engine: { ...dockerEngine, busy: (host) => dockerEngine.busy(host) || systems.busy(host) }, versions: dockerVersions, show, tags: tags.list, probe, own: IMAGE });
   async function version() {
     const mine = await self();
     return {
@@ -281,7 +290,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       }))), dockerEngine.operations()]);
     if (problems.length === servers.size && dockerHosts.names().length === Object.keys(others.errors).length) throw problems[0] ?? new Problem(503, 'No server is connected.');
     return {
-      operations: [...mine.flat(), ...others.operations].sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0)),
+      operations: [...mine.flat(), ...others.operations, ...systems.operations()].sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0)),
       sources: { proxmox: errors, docker: others.errors },
     };
   });
@@ -289,6 +298,8 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     const from = url.searchParams.get('from') || '1';
     if (!/^\d{1,9}$/.test(from)) throw new Problem(400, 'The number of the event is not valid.');
     const id = goodId(params.id);
+    const own = systems.operation(id, from);
+    if (own) return own;
     const known = live.sourceOf(id);
     if (known?.host) return dockerEngine.one(known.host, id, from);
     if (servers.has(known?.server)) return ofOne(servers.get(known.server), id, from);
@@ -299,6 +310,17 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
       throw errors.find((e) => e.status === 503) ?? errors[0]; // one that did not answer may have it
     }
   });
+
+  // The Debian systems themselves.
+  route('GET', '/api/systems', 'viewer', () => ({ systems: systems.list() }));
+  route('GET', '/api/systems/:system', 'viewer', ({ params }) => systems.one(params.system));
+  route('POST', '/api/systems/check', 'admin', async ({ body }) => ({ systems: await systems.check(body.system) }));
+  route('POST', '/api/systems/:system/update', 'admin', ({ params, body }) => systems.update(params.system, body.id));
+  route('POST', '/api/systems/:system/restart', 'admin', ({ params, body }) => systems.restart(params.system, body.id, body.confirm));
+  route('GET', '/api/notifications', 'admin', () => notify.state());
+  route('POST', '/api/notifications', 'admin', ({ body }) => notify.set(body));
+  route('POST', '/api/notifications/test', 'admin', () => notify.test());
+  route('DELETE', '/api/notifications', 'admin', () => notify.forget());
 
   route('GET', '/api/live', 'viewer', ({ req, res }) => {
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
@@ -324,6 +346,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     close() {
       timers.forEach(clearInterval);
       live.close();
+      systems.close();
       dockerHosts.close();
       connections.close();
     },
