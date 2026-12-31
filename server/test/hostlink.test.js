@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import ssh2 from 'ssh2';
-import { hostKeyOf, install, makeHostLink, newKey } from '../hostlink.js';
+import { hostKeyOf, install, invite, makeHostLink, newKey, tidy } from '../hostlink.js';
 import { fakeSsh } from './fakes.js';
+import { folder } from './helper.js';
 
 const pair = newKey();
 const event = (n, kind = 'line') => `${JSON.stringify({ n, kind, text: `${n}` })}\n`;
@@ -131,35 +135,50 @@ test('a stream that ends without an outcome does not count as the end', async (t
   assert.equal(asked, 3);
 });
 
-test('install sends the program, checks the new key and forgets the password', async (t) => {
+test('install uses the key of the command once, and leaves another that can only talk to the program', async (t) => {
   const sent = {};
   const fake = await fakeSsh(t, {
-    password: 'root-password',
     command: (command, input, _channel, state) => {
-      if (command.startsWith('sh -c')) {
+      if (command.includes('install.sh')) {
         sent.archive = input.length;
         state.allowed = /ssh-ed25519 \S+/.exec(command)[0];
         return 'Installed\n{"token": "oci-console@pve!console=abc"}\n';
       }
-      return '{"apps": []}\n';
+      return command.startsWith('sh -c') ? '' : '{"apps": []}\n';
     },
   });
-  const steps = [];
-  const made = await install({ host: '127.0.0.1', port: fake.port, password: 'root-password', fingerprint: fake.fingerprint, onStep: (s) => steps.push(s) });
+  const where = { host: '127.0.0.1', port: fake.port, key: pair.private, publicKey: pair.public.trim(), fingerprint: fake.fingerprint };
+  await assert.rejects(install(where), (e) => e.status === 409 && /Run the command there first/.test(e.message));
+  fake.state.allowed = pair.public;
+  const made = await install(where);
   assert.ok(sent.archive > 10000);
   assert.equal(made.token, 'oci-console@pve!console=abc');
-  assert.equal(fake.state.commands.at(-1), 'apps');
-  assert.ok(!JSON.stringify([made, steps, fake.state.commands]).includes('root-password'));
-  assert.ok(!JSON.stringify([steps, fake.state.commands]).includes('=abc'));
+  assert.notEqual(made.key, pair.private);
+  assert.equal(fake.state.commands.at(-2), 'apps');
+  assert.ok(fake.state.commands.at(-1).includes(`grep -vF "${pair.public.split(' ')[1]}"`));
+  assert.ok(!JSON.stringify(fake.state.commands).includes('=abc'));
   const link = makeHostLink({ host: '127.0.0.1', port: fake.port, key: made.key, fingerprint: fake.fingerprint });
   t.after(() => link.close());
   assert.deepEqual(await link.ask('apps'), { apps: [] });
-  await assert.rejects(install({ host: '127.0.0.1', port: fake.port, password: 'no', fingerprint: fake.fingerprint }), (e) => e.status === 400 && /password/.test(e.message));
+});
+
+test('the command lets the key in for a while, and the console takes only that one out', async (t) => {
+  const home = folder(t);
+  const keys = path.join(home, 'authorized_keys');
+  fs.writeFileSync(path.join(home, 'real'), 'ssh-rsa BBBB root@one'); // without a final line break
+  fs.symlinkSync(path.join(home, 'real'), keys);
+  const shell = (text) => execFileSync('sh', ['-c', text.replaceAll('/root/.ssh', home)]);
+  const publicKey = pair.public.trim();
+  shell(invite(publicKey, new Date('2026-12-31T20:05:09Z')));
+  assert.deepEqual(fs.readFileSync(keys, 'utf8').split('\n'), ['ssh-rsa BBBB root@one', `restrict,expiry-time="202612312005Z" ${publicKey}`, '']);
+  shell(tidy(publicKey.split(' ')[1]));
+  assert.equal(fs.readFileSync(keys, 'utf8'), 'ssh-rsa BBBB root@one\n');
+  assert.deepEqual([fs.lstatSync(keys).isSymbolicLink(), fs.readdirSync(home).sort()], [true, ['authorized_keys', 'real']]);
 });
 
 test('a failed install shows what the host said', async (t) => {
-  const fake = await fakeSsh(t, { password: 'x', command: () => 'Missing: skopeo. "error"\n' });
-  await assert.rejects(install({ host: '127.0.0.1', port: fake.port, password: 'x', fingerprint: fake.fingerprint }), /Missing: skopeo/);
+  const fake = await fakeSsh(t, { open: true, command: () => 'Missing: skopeo. "error"\n' });
+  await assert.rejects(install({ host: '127.0.0.1', port: fake.port, key: pair.private, publicKey: pair.public, fingerprint: fake.fingerprint }), /Missing: skopeo/);
 });
 
 test('a broken key from the library is never used', () => {

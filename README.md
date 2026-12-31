@@ -22,10 +22,13 @@ docker compose up -d
 
 1. Open `http://<address>:8090` **within 15 minutes** and create the admin account. After that, restart it to try again.
 2. Enter the address of your Proxmox host and confirm its two fingerprints.
-3. Type the password of `root` once. It installs the program below on the host and is never stored.
+3. Paste the command shown there on the host, as `root`. It lets the console in for 20 minutes, to install the program
+   below. That key is then taken out, and no password is ever asked for.
 
-To open the console by name, put the name in `ALLOWED_HOSTS`. Without HTTPS in front, that password crosses
-your network unencrypted between your browser and the console.
+More servers are added in the same way, in **Settings → Servers**. Taking one out leaves its containers as they are.
+
+To open the console by name, put the name in `ALLOWED_HOSTS`. Without HTTPS in front, the password of your account
+crosses your network unencrypted between your browser and the console.
 
 **What the console can do on the host.** Its Proxmox token can look at everything, and switch and open only
 the apps you listed. Its SSH key cannot open a shell: it can only send the requests of the program. To limit

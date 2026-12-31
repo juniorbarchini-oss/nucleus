@@ -29,6 +29,7 @@ class Host:
     lxc: Path = Path("/var/lib/lxc")
     cache: Path = Path("/var/lib/vz/template/cache")
     proc: Path = Path("/proc")
+    keys: Path = Path("/root/.ssh/authorized_keys")
 
     def app(self, vmid):
         """The app's file. Without one, this program does not touch the container."""

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- **Add server**, in Settings, connects another Proxmox server. You confirm its identity and paste one command there. That key works for 20 minutes and is taken out as soon as the program is installed.
+- Nucleus no longer asks for the password of `root`, neither for the first server nor to connect one again.
+- **Remove** takes a Proxmox server out of Nucleus, with its key and its token. Its containers are not touched, and if the server is off you get the command to finish by hand.
+- A new app and an import let you choose the Proxmox server.
+
 ## 1.1.0
 
 - Nucleus can now keep several Proxmox servers apart: each one with its own apps, versions, terminal and queue of updates, even when two of them use the same number for a container. One that is off neither hides nor holds the others. The button to add them comes in the next version.

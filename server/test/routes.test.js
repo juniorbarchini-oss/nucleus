@@ -10,6 +10,7 @@ const ID = 'abcdefghij';
 const NEW = { id: ID, vmid: 9910, name: 'new', image: 'docker.io/x/new', tag: '1', digest: DIGEST, env: { KEY: 'hunter22' } };
 
 // The console connected to a fake Proxmox and a fake host program, through its real first setup.
+const machines = new Map(); // SSH port -> that machine
 async function machine(t, dir, node = 'pve1') {
   const pve = await fakePve(t, dir, {
     'GET /version': { version: '9.3.1' }, 'GET /access/permissions': { '/': { 'VM.Audit': 1 } },
@@ -33,8 +34,8 @@ async function machine(t, dir, node = 'pve1') {
     enroll: () => ({ vmid: 9901 }), unlist: () => ({ vmid: 9901, listed: false }),
   };
   const ssh = await fakeSsh(t, {
-    password: 'root-password',
     async command(command, input, _channel, state) {
+      if (command.startsWith('sh -c') && !command.includes('install.sh')) return ''; // it takes the key of the command out
       if (command.startsWith('sh -c')) {
         state.allowed = /ssh-ed25519 \S+/.exec(command)[0];
         return '{"token": "oci-console@pve!console=token-secret"}\n';
@@ -45,6 +46,7 @@ async function machine(t, dir, node = 'pve1') {
       return `${JSON.stringify(answers[verb] ? await answers[verb](...args) : { operation: args.at(-1) })}\n`;
     },
   });
+  machines.set(ssh.port, ssh);
   return { pve, ssh, got, answers, lab, place: { url: pve.url, host: '127.0.0.1', port: ssh.port } };
 }
 async function connected(t, options = {}) {
@@ -58,9 +60,11 @@ async function connected(t, options = {}) {
   const api = (method, url, body) => c.call(method, url, { body, cookie });
   return { ...c, ...one, api, cookie, logs, dir, console: console_ };
 }
+// What a person does: looks, pastes the command on the server, and connects.
 async function join(c, place, more = {}) {
   const { body: seen } = await c.api('POST', '/api/servers/probe', place);
-  return c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password', ...more });
+  machines.get(place.port).state.allowed = seen.publicKey;
+  return c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey, ...more });
 }
 async function withServer(t, options) {
   const c = await connected(t, options);
@@ -78,24 +82,32 @@ test('first setup shows both identities, installs and connects', async (t) => {
   const { body: seen } = await c.api('POST', '/api/servers/probe', c.place);
   assert.equal(seen.hostKey, c.ssh.fingerprint);
   assert.equal(c.pve.seen.length + c.ssh.state.commands.length, 0);
-  const wrong = await c.api('POST', '/api/servers', { ...c.place, certificate: 'AA', hostKey: seen.hostKey, password: 'root-password' });
+  const wrong = await c.api('POST', '/api/servers', { ...c.place, certificate: 'AA', hostKey: seen.hostKey, publicKey: seen.publicKey });
   assert.equal(wrong.status, 503);
   assert.equal(c.ssh.state.commands.length, 0); // nothing installed when Proxmox is not the confirmed one
-  const { body } = await c.api('POST', '/api/servers', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
+  const wanted = { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey };
+  const early = await c.api('POST', '/api/servers', wanted);
+  assert.deepEqual([early.status, /Run the command there first/.test(early.text)], [409, true]);
+  c.ssh.state.allowed = seen.publicKey;
+  assert.equal((await c.api('POST', '/api/servers', { ...wanted, publicKey: 'ssh-ed25519 AAAA' })).status, 400);
+  assert.equal((await c.api('POST', '/api/servers', { ...wanted, host: 'localhost' })).status, 400, 'it was offered for another address');
+  const { body } = await c.api('POST', '/api/servers', wanted);
+  assert.equal((await c.api('POST', '/api/servers', wanted)).status, 400, 'a key is good once');
   assert.deepEqual(body, { ok: true, id: 'pve1', name: 'pve1', warnings: [] });
   const { body: [server], text } = await c.api('GET', '/api/servers');
   assert.deepEqual([server.name, server.connected, server.only], ['pve1', true, '9900-9999']);
   const state = await c.api('GET', '/api/state');
   assert.deepEqual([state.body.servers, state.body.secure], [[{ id: 'pve1', name: 'pve1', connected: true }], false]);
   assert.deepEqual((await c.call('GET', '/api/state')).body.servers, []);
-  assert.ok(!/token-secret|PRIVATE|root-password/.test(text + state.text + JSON.stringify(c.logs)));
+  assert.ok(!/token-secret|PRIVATE/.test(text + state.text + JSON.stringify(c.logs)));
 });
 
 test('a token that can do too much is reported', async (t) => {
   const c = await connected(t);
   c.pve.answers['GET /access/permissions'] = { '/': { 'VM.Audit': 1, 'VM.Allocate': 1 } };
   const { body: seen } = await c.api('POST', '/api/servers/probe', c.place);
-  const { body } = await c.api('POST', '/api/servers', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
+  c.ssh.state.allowed = seen.publicKey;
+  const { body } = await c.api('POST', '/api/servers', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, publicKey: seen.publicKey });
   assert.match(body.warnings[0], /VM.Allocate on \//);
 });
 
@@ -395,4 +407,32 @@ test('two servers with the same name are told apart, and Usage says which one is
   const { body } = await c.api('GET', '/api/usage');
   assert.deepEqual(body.groups.map((g) => g.where), ['pve1', 'pve1 (127.0.0.1)', 'pve1 (127.0.0.1, 2)']);
   assert.deepEqual(body.sources.map((s) => s.error === null), [true, false, true]);
+});
+
+test('a server is taken out, with its key and its token, and gets its address back if it returns', async (t) => {
+  const c = await withServer(t);
+  const other = await machine(t, folder(t), 'pve2');
+  await join(c, other.place);
+  other.answers.leave = () => ({ left: true });
+  assert.equal((await c.api('DELETE', '/api/servers/nobody')).status, 404);
+  assert.deepEqual((await c.api('DELETE', '/api/servers/pve2')).body, { ok: true, command: null });
+  assert.ok(other.got.some(([v]) => v === 'leave'));
+  assert.ok(!c.got.some(([v]) => v === 'leave'));
+  assert.deepEqual((await c.api('GET', '/api/overview')).body.servers.map((s) => s.id), ['pve1']);
+  assert.equal((await c.api('GET', '/api/servers/pve2/apps/9901')).status, 404);
+  assert.equal((await join(c, other.place)).body.id, 'pve2', 'the same machine');
+  await c.api('DELETE', '/api/servers/pve2');
+  const twin = await machine(t, folder(t), 'pve2');
+  assert.equal((await join(c, twin.place)).body.id, 'pve2-2', 'another one with that name');
+});
+
+test('a server that is off is taken out too, and one that is working is not', async (t) => {
+  const c = await withServer(t, { docker: { patience: 300 } });
+  c.answers.leave = () => ({ error: 'An operation is not finished on this host.' });
+  const busy = await c.api('DELETE', '/api/servers/pve1');
+  assert.deepEqual([busy.status, (await c.api('GET', '/api/servers')).body.length], [409, 1]);
+  await c.ssh.close();
+  const { body } = await c.api('DELETE', '/api/servers/pve1');
+  assert.match(body.command, /oci-console remote.*pveum user token remove oci-console@pve console$/);
+  assert.deepEqual((await c.api('GET', '/api/servers')).body, []);
 });

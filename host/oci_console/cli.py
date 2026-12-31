@@ -50,6 +50,7 @@ VERBS = {
     "terminal": ([VMID], [], True),
     "version": ([], [], True),
     "upgrade": ([upgrade.PATTERN], [], True),
+    "leave": ([], [], True),
     "adopt": ([VMID, TAG, DIGEST], [], False),
     "resolve": ([OPERATION], [], False),
     "finish": ([OPERATION], [], False),
@@ -385,6 +386,11 @@ def token(host):
     say({"token": access.token(host)})
 
 
+def leave(host):
+    access.leave(host)
+    say({"left": True})
+
+
 def adopt(host, vmid, tag, digest):
     app = listing.with_image(host.app(vmid))
     image.record(host.state, app["vmid"], tag, digest, image.pinned(app["image"], digest),
@@ -431,7 +437,7 @@ def main(args=None, host=None):
              "enroll": enroll, "unlist": unlist, "terminal": terminal, "adopt": adopt, "resolve": resolve, "finish": finish, "backups": backups, "rollback": rollback,
              "variables": variables, "set-variables": set_variables, "create": create, "delete": delete, "tags": tags,
              "inspect": inspect, "disks": disks, "storage": storages, "status": status, "token": token, "latest": latest,
-             "operations": operations, "events": events, "version": version, "upgrade": renew}[verb](host, *values)
+             "operations": operations, "events": events, "version": version, "upgrade": renew, "leave": leave}[verb](host, *values)
         return 0
     except Usage:
         say({"error": f"Unknown request. Commands: {', '.join(VERBS)}."})

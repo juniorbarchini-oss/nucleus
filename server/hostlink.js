@@ -48,10 +48,17 @@ export function makeHostLink({ retry, patience, tagsPatience = 330000, ...where 
   };
 }
 
-// Uses root's password once, to install the program and a key that can only talk to it.
-export async function install({ host, port, password, fingerprint, onStep = () => {} }) {
+const REFUSED = 'The server does not accept the key. Run the command there first, as root, and try again.';
+// The command's own key is taken out of the file. If it cannot be, it is of no use after its time.
+export const tidy = (blob) => `sh -c 'f=$(readlink -f /root/.ssh/authorized_keys); grep -vF "${blob}" "$f" > "$f.oci-console" && { chmod 600 "$f.oci-console" 2>/dev/null; mv "$f.oci-console" "$f"; }'`;
+
+// What a person runs on the server, once: root lets that key in for a while.
+export const invite = (publicKey, until) => `printf '\\n%s\\n' 'restrict,expiry-time="${until.toISOString().replace(/[-:T]/g, '').slice(0, 12)}Z" ${publicKey}' >> /root/.ssh/authorized_keys`;
+
+// Uses that key once, to install the program and another key that can only talk to it.
+export async function install({ host, port, key, publicKey, fingerprint, onStep = () => {} }) {
   onStep('Connecting to the host');
-  const client = await connect({ host, port, password, fingerprint });
+  const client = await connect({ host, port, key, fingerprint, refused: REFUSED }).catch((e) => { throw e.message === REFUSED ? new Problem(409, REFUSED) : e; });
   try {
     const pair = newKey();
     onStep('Installing the program');
@@ -67,6 +74,7 @@ export async function install({ host, port, password, fingerprint, onStep = () =
     } finally {
       link.close();
     }
+    await execute(client, tidy(publicKey.split(' ')[1])).catch(() => {});
     onStep('Ready');
     return { key: pair.private, token };
   } finally {

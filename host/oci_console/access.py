@@ -1,11 +1,13 @@
 """The console's account in Proxmox: it can look at everything and act only on the listed apps."""
 import json
+import os
 
 from . import listing, ops
 from .host import ASK
 from .run import run
 
 USER, TOKEN = "oci-console@pve", "console"
+LIMITS = 'command="/usr/local/sbin/oci-console remote"'  # what marks the console's key
 ROLES = {"OCIConsole": "VM.Audit,Datastore.Audit,Sys.Audit,SDN.Audit",
          "OCIConsoleApp": "VM.Audit,VM.PowerMgmt,VM.Console"}
 
@@ -28,3 +30,23 @@ def token(host):
         if host.allowed(file.stem) and host.conf(file.stem) is not None:
             listing.grant(host, file.stem)
     return f"{name}={made['value']}"
+
+
+def leave(host):
+    """The console goes away: its token and its key are taken out. The program, the list of apps and the history stay."""
+    with ops.lock(host.state, "reserve"), ops.lock(host.state):
+        if any(op.outcome is None for op in ops.every(host.state)):
+            raise ops.Busy("An operation is not finished on this host.")
+        if USER in {user["userid"] for user in host.api("/access/users")} \
+                and TOKEN in {t["tokenid"] for t in host.api(f"/access/users/{USER}/token")}:
+            run(["pveum", "user", "token", "remove", USER, TOKEN], ASK)
+        keys = host.keys.resolve()  # on Proxmox, a link into /etc/pve
+        lines = keys.read_text().splitlines(keepends=True) if keys.exists() else []
+        if any(LIMITS in line for line in lines):
+            new = keys.with_name(keys.name + ".oci-console")
+            new.write_text("".join(line for line in lines if LIMITS not in line))
+            try:
+                new.chmod(0o600)
+            except OSError:
+                pass  # /etc/pve sets its own modes
+            os.replace(new, keys)

@@ -38,17 +38,17 @@ export const hostKey = () => newKey().private;
 
 // command(text, stdin, channel, state) answers each request: a string, or anything it writes itself.
 // raw(text, channel, state) may take a request for itself, to talk both ways at once.
-export async function fakeSsh(t, { key = hostKey(), port = 0, password, command, raw = () => false, files = {} }) {
+export async function fakeSsh(t, { key = hostKey(), port = 0, open = false, command, raw = () => false, files = {} }) {
   const state = { allowed: null, commands: [], connections: new Set(), files };
   const server = new ssh2.Server({ hostKeys: [key] }, (client) => {
     state.connections.add(client);
     client.on('error', () => {});
     client.on('close', () => state.connections.delete(client));
     client.on('authentication', (ctx) => {
-      if (ctx.method === 'password' && password && ctx.password === password) return ctx.accept();
+      if (ctx.method === 'publickey' && open && !state.allowed) return ctx.accept(); // the command was pasted
       if (ctx.method === 'publickey' && state.allowed && ctx.key.data.equals(ssh2.utils.parseKey(state.allowed).getPublicSSH())
         && (!ctx.signature || ssh2.utils.parseKey(state.allowed).verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true)) return ctx.accept();
-      return ctx.reject(['password', 'publickey']);
+      return ctx.reject(['publickey']);
     });
     client.on('session', (accept) => {
       const session = accept();
