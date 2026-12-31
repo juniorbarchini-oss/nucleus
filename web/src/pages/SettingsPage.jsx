@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { APP_NAME } from '../lib/brand.js';
 import { DASH, fmtTime, orDash } from '../lib/format.js';
@@ -75,6 +75,7 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
   const [srvTrust, setSrvTrust] = useState(false);
   const [srvPort, setSrvPort] = useState(22);
   const [srvRootPw, setSrvRootPw] = useState('');
+  const probeTurn = useRef(0); // an answer that comes after choosing another server is not for that one
 
   const [error, setError] = useState('');
 
@@ -242,12 +243,14 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
     setError('');
     setSrvTrust(false);
     setSrvProbe(null);
+    const mine = ++probeTurn.current;
     try {
       const res = await api.post('/api/servers/probe', { url: srvUrl.trim(), port: Number(srvPort) });
+      if (mine !== probeTurn.current) return;
       setSrvProbe(res);
       setSrvPort(res.port || 22);
     } catch (err) {
-      setError(err.message);
+      if (mine === probeTurn.current) setError(err.message);
     }
   };
 
@@ -277,6 +280,7 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
   };
 
   const pickServerToReconnect = (s) => {
+    probeTurn.current += 1;
     setEditServerId(s.id);
     setSrvUrl(s.url || '');
     setSrvPort(s.port || 22);
@@ -508,7 +512,7 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
                       : 'Connect Proxmox server'}
                   </span>
                   {servers.length > 1 && editing && (
-                    <button type="button" className="btn sm ghost" onClick={() => { setEditServerId(null); setSrvProbe(null); }}>Cancel</button>
+                    <button type="button" className="btn sm ghost" onClick={() => { probeTurn.current += 1; setEditServerId(null); setSrvProbe(null); }}>Cancel</button>
                   )}
                 </div>
                 {!appState.secure && (

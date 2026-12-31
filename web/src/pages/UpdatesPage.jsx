@@ -536,7 +536,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
                     const canOpenLog = q.state !== 'skipped' && (q.state !== 'refused' || !opsLoaded || Boolean(op));
                     return (
                       <tr key={q.id}>
-                        <td style={{ fontWeight: 600 }}>{q.name || `${q.server ? `${q.server} · ` : ''}CT ${q.vmid}`}</td>
+                        <td style={{ fontWeight: 600 }}>{q.name || `CT ${q.vmid}`}{manyPve && q.server && <span className="muted"> · {(overview?.servers || []).find((s) => s.id === q.server)?.name || q.server}</span>}</td>
                         <td className="mono small">{q.tag || DASH}</td>
                         <td><span className={`pill ${tone}`}>{label}</span></td>
                         <td className="small muted">{reason}</td>
