@@ -10,6 +10,10 @@ busy() {
 	esac
 	return 1
 }
+# One request at a time, whoever asks.
+alone() {
+	exec 9>/run/nucleus-update.lock && flock -w 20 9 && ! busy && [ -z "$(find /run/nucleus-restarting -mmin -3 2>/dev/null)" ]
+}
 # Another one after each start: a container shares the kernel of its host, but not its first process.
 boot() {
 	echo "boot $(cat /proc/sys/kernel/random/boot_id)-$(sed 's/.*) //' /proc/1/stat | cut -d' ' -f20)"
@@ -37,6 +41,8 @@ look)
 	fi
 	if waiting=$(apt-get -s -o Debug::NoLocking=1 --with-new-pkgs upgrade 2>/dev/null); then
 		printf '%s\n' "$waiting" | grep '^Inst '
+		# What Debian would not install without removing something else.
+		printf '%s\n' "$waiting" | awk '/kept back:$/ { on = 1; next } on && /^ / { for (i = 1; i <= NF; i++) print "kept " $i; next } { on = 0 }'
 	else
 		echo broken
 	fi
@@ -54,8 +60,9 @@ update)
 		echo started
 		exit 0
 	fi
-	if busy; then
-		echo busy
+	alone || { echo busy; exit 0; }
+	if [ "$(cat "$folder/id" 2>/dev/null)" = "$2" ]; then
+		echo started
 		exit 0
 	fi
 	mkdir -p -m 700 "$folder" && rm -f "$folder/result" && : >"$folder/log" && echo "$2" >"$folder/id" || exit 1
@@ -65,9 +72,14 @@ update)
 		cd /var/lib/nucleus || exit 1
 		{
 			apt="apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Use-Pty=0"
-			dpkg --configure -a && $apt update &&
-				$apt -y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
-			echo $? >result.new
+			dpkg --configure -a
+			# One source that does not answer does not hold the updates of the others, but it is not a good end.
+			$apt -o APT::Update::Error-Mode=any update
+			lists=$?
+			$apt -y --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+			code=$?
+			[ $code -ne 0 ] || [ $lists -eq 0 ] || code=99
+			echo $code >result.new
 		} >>log 2>&1 </dev/null
 		mv result.new result' || { rm -f "$folder/id"; exit 1; }
 	echo started
@@ -88,8 +100,9 @@ status)
 	;;
 restart)
 	boot
-	busy && { echo busy; exit 0; }
+	alone || { echo busy; exit 0; }
+	touch /run/nucleus-restarting
 	# A moment later, so that this answer arrives.
-	systemd-run --quiet --collect --on-active=2 systemctl reboot && echo restarting
+	systemd-run --quiet --collect --on-active=2 systemctl reboot && echo restarting || rm -f /run/nucleus-restarting
 	;;
 esac

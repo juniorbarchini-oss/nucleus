@@ -150,12 +150,13 @@ Each one starts an operation and answers `{operation}`, its ID. The page makes t
 
 The Docker hosts themselves (`docker.<host>`) and the Proxmox containers with a whole Debian inside (`lxc.<server>.<vmid>`): what no image updates. New containers appear by themselves. The lists of packages are read twice a day, and nothing is installed unless a person asks.
 
-`System`: `{id, name, host?, server?, vmid?, running, os, waiting, security, broken, restart, error, checkedAt, triedAt, foundAt, operation}`
+`System`: `{id, name, host?, server?, vmid?, running, os, waiting, security, kept, broken, restart, error, checkedAt, triedAt, foundAt, operation}`
 
 - `host` for a Docker host; `server` and `vmid` for a container.
 - `waiting`: updates to install, of which `security` are of security. `checkedAt` is `undefined` until the first check that worked; `error` says why the last one did not.
 - `restart`: `null`, or `{kernel, programs: [name], asked}` while a restart is pending: the new kernel that waits, the programs that still run with replaced files, and whether Debian itself asks for it. It stays until the system restarts.
 - `broken`: an installation was left halfway. Updating again finishes it.
+- `kept`: names of packages that Debian does not install because that would remove others. Almost always empty.
 - `operation`: the update or restart that is running, or `null`.
 
 | Request | Answer |

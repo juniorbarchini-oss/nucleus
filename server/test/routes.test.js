@@ -115,7 +115,7 @@ test('a viewer looks and changes nothing', async (t) => {
   const c = await withServer(t);
   await c.api('POST', '/api/users', { name: 'eve', password: PASSWORD, role: 'viewer' });
   const cookie = await c.signIn('eve');
-  const open = ['/api/overview', '/api/servers/:server/apps/:vmid', '/api/servers/:server/apps/:vmid/history', '/api/operations', '/api/operations/:id', '/api/live', '/api/usage', '/api/storage', '/api/state', '/api/health', '/api/version', '/api/docker/:host/:name'];
+  const open = ['/api/overview', '/api/servers/:server/apps/:vmid', '/api/servers/:server/apps/:vmid/history', '/api/operations', '/api/operations/:id', '/api/live', '/api/usage', '/api/storage', '/api/state', '/api/health', '/api/version', '/api/docker/:host/:name', '/api/systems', '/api/systems/:system'];
   for (const r of c.app.routes) {
     if (r.method === 'GET') assert.equal(open.includes(r.path), r.role !== 'admin', r.path);
     else assert.ok(r.role === 'admin' || /^\/api\/(setup|login|logout|account\/)/.test(r.path), r.path);
