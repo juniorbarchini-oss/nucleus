@@ -172,6 +172,7 @@ export function attachConsole(server, { auth, allowedHosts, proxmox, log, limit 
       const why = await server.mayOpen(vmid);
       if (why) throw new Problem(409, why);
       if (over) return;
+      if (proxmox(id) !== server) throw new Problem(409, 'That server is being removed.');
       const made = await connect(client, vmid, () => over);
       if (!made) return;
       up = made.up;

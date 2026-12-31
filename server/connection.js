@@ -140,6 +140,9 @@ export function makeConnections({ store, now = Date.now }) {
         const warnings = extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [];
         if (!made.tidied) warnings.push(LEFT);
         return { ok: true, id: settings.id, name, warnings };
+      } catch (e) {
+        if (!made.tidied && e instanceof Problem) e.message += ` ${LEFT}`;
+        throw e;
       } finally {
         trial.close();
       }

@@ -412,6 +412,25 @@ test('an order that was being decided does not reach a server on its way out', a
   assert.equal(c.pve.seen.filter((r) => r.method === 'POST').length, 0);
 });
 
+test('nor does going back to a backup', async (t) => {
+  const c = await withServer(t);
+  const list = c.answers.apps;
+  let decide;
+  const deciding = new Promise((done) => { c.answers.apps = () => { done(); return new Promise((ok) => { decide = ok; }); }; });
+  const rollback = c.api('POST', '/api/servers/pve1/apps/9901/rollback', { id: ID, volid: 'pbs:backup/ct/9901/2026-12-23T21:41:40Z', confirm: 'lab' });
+  await deciding;
+  c.answers.apps = list;
+  let leave;
+  const leaving = new Promise((done) => { c.answers.leave = () => { done(); return new Promise((ok) => { leave = ok; }); }; });
+  const removal = c.api('DELETE', '/api/servers/pve1');
+  await leaving;
+  decide({ apps: [c.lab], only: null });
+  assert.equal((await rollback).status, 409);
+  leave({ left: true });
+  assert.equal((await removal).status, 200);
+  assert.ok(!c.got.some(([v]) => v === 'rollback'));
+});
+
 test('a server that is being removed takes no orders', async (t) => {
   const c = await withServer(t);
   let answer;
