@@ -3,7 +3,7 @@ import { api, makeOpId } from '../lib/api.js';
 import { APP_NAME } from '../lib/brand.js';
 import { DASH, fmtOpOutcome, fmtTime } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
-import { activeQueueItems, buildServerEntries, resolveAppColor } from '../lib/servers.js';
+import { activeQueueItems, buildServerEntries, ociAppKey, ociAppPath, ociReviewPath, resolveAppColor } from '../lib/servers.js';
 import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, checkAllSummary, describeNucleusUpdate, updatesEmptyCopy,
 } from '../lib/version.js';
@@ -24,11 +24,11 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
   const failedSources = useMemo(() => {
     const out = [];
     if (overviewError) out.push({ label: 'Overview', reason: overviewError });
-    if (overview?.sources?.proxmox?.error) {
-      out.push({ label: overview?.server?.name || 'Proxmox', reason: overview.sources.proxmox.error });
-    }
-    if (overview?.sources?.host?.error) {
-      out.push({ label: `${overview?.server?.name || 'Proxmox'} host helper`, reason: overview.sources.host.error });
+    const nameById = new Map((overview?.servers || []).map((s) => [s.id, s.name]));
+    for (const [id, pair] of Object.entries(overview?.sources?.proxmox || {})) {
+      const srvName = nameById.get(id) || id;
+      if (pair?.proxmox?.error) out.push({ label: srvName, reason: pair.proxmox.error });
+      if (pair?.host?.error) out.push({ label: `${srvName} host helper`, reason: pair.host.error });
     }
     for (const [host, src] of Object.entries(overview?.sources?.docker || {})) {
       if (src?.error) out.push({ label: host, reason: src.error });
@@ -51,8 +51,9 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
         if (s.kind === 'oci') {
           if (canUpdate(a)) {
             r.push({
-              key: `oci/${a.vmid}`,
+              key: ociAppKey(a.server, a.vmid),
               kind: 'oci',
+              serverId: a.server,
               server: s.name,
               serverPath: s.path,
               slot: s.slot,
@@ -63,8 +64,8 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
               digest: a.update.digest,
               serverEntry: s,
               project: null,
-              detailTo: `/apps/${a.vmid}`,
-              reviewTo: `/apps/${a.vmid}/review`,
+              detailTo: ociAppPath(a.server, a.vmid),
+              reviewTo: ociReviewPath(a.server, a.vmid),
               app: a,
             });
           }
@@ -130,10 +131,11 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
     return () => { alive = false; };
   }, [needsQueueDetails, visibleQueue.map((q) => `${q.id}:${q.state}`).join(',')]);
   const ociReady = ready.filter((it) => it.kind === 'oci');
-  const chosenOci = ociReady.filter((it) => picked.includes(it.vmid));
+  const chosenOci = ociReady.filter((it) => picked.includes(it.key));
+  const manyPve = (overview?.servers || []).length > 1;
 
-  const togglePick = (vmid) => {
-    setPicked((prev) => (prev.includes(vmid) ? prev.filter((id) => id !== vmid) : [...prev, vmid]));
+  const togglePick = (key) => {
+    setPicked((prev) => (prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]));
   };
 
   const checkVersions = async () => {
@@ -153,7 +155,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
   };
 
   const queueSelected = async () => {
-    const items = chosenOci.map((a) => ({ id: makeOpId(), vmid: a.vmid, tag: a.to, digest: a.digest }));
+    const items = chosenOci.map((a) => ({ id: makeOpId(), server: a.serverId, vmid: a.vmid, tag: a.to, digest: a.digest }));
     if (!items.length) return;
     setQueuing(true);
     try {
@@ -378,7 +380,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
                           type="checkbox"
                           aria-label="Select all OCI updates"
                           checked={ociReady.length > 0 && chosenOci.length === ociReady.length}
-                          onChange={(e) => setPicked(e.target.checked ? ociReady.map((it) => it.vmid) : [])}
+                          onChange={(e) => setPicked(e.target.checked ? ociReady.map((it) => it.key) : [])}
                         />
                       </th>
                     )}
@@ -396,9 +398,9 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
                           {it.kind === 'oci' ? (
                             <input
                               type="checkbox"
-                              aria-label={`Select ${it.name}`}
-                              checked={picked.includes(it.vmid)}
-                              onChange={() => togglePick(it.vmid)}
+                              aria-label={`Select ${it.name}${manyPve ? ` on ${it.server}` : ''}`}
+                              checked={picked.includes(it.key)}
+                              onChange={() => togglePick(it.key)}
                             />
                           ) : null}
                         </td>
@@ -534,7 +536,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
                     const canOpenLog = q.state !== 'skipped' && (q.state !== 'refused' || !opsLoaded || Boolean(op));
                     return (
                       <tr key={q.id}>
-                        <td style={{ fontWeight: 600 }}>{q.name || `CT ${q.vmid}`}</td>
+                        <td style={{ fontWeight: 600 }}>{q.name || `${q.server ? `${q.server} · ` : ''}CT ${q.vmid}`}</td>
                         <td className="mono small">{q.tag || DASH}</td>
                         <td><span className={`pill ${tone}`}>{label}</span></td>
                         <td className="small muted">{reason}</td>
@@ -560,7 +562,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
           <div className="queue-bar-left">
             <strong>{chosenOci.length} OCI selected</strong>
             <div className="queue-chips">
-              {chosenOci.map((a) => <span key={a.vmid} className="tag mono">{a.name} → {a.to}</span>)}
+              {chosenOci.map((a) => <span key={a.key} className="tag mono">{manyPve ? `${a.server} / ` : ''}{a.name} → {a.to}</span>)}
             </div>
           </div>
           <div className="row">

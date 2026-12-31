@@ -5,7 +5,7 @@ import {
 } from '../lib/format.js';
 import { APP_NAME } from '../lib/brand.js';
 import { canCheckUpdates, checkOneResult } from '../lib/hosts.js';
-import { buildServerEntries, resolveAppColor, serverBasePath } from '../lib/servers.js';
+import { buildServerEntries, ociAppPath, ociReviewPath, resolveAppColor, serverBasePath } from '../lib/servers.js';
 import { diskLabel, fmtMeasuredBytes, ociStorageBreakdown } from '../lib/storage.js';
 import { AreaChart } from '../components/Charts.jsx';
 import { ContainerConsole } from '../components/ContainerConsole.jsx';
@@ -13,8 +13,9 @@ import { Crumbs } from '../components/StorageUi.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState, Modal, Spinner } from '../components/Ui.jsx';
 
-export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, onRefreshOverview }) {
+export function DetailPage({ server, vmid, overview, storage, user, navigate, onNotify, onRefreshOverview }) {
   const isAdmin = user?.role === 'admin';
+  const apiBase = `/api/servers/${encodeURIComponent(server)}/apps/${vmid}`;
   const [tab, setTab] = useState('overview');
   const [detailApp, setDetailApp] = useState(null);
   const [detailMeta, setDetailMeta] = useState(null);
@@ -55,6 +56,8 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
   const deleteBtnRef = useRef(null);
   const deleteInFlightRef = useRef(null);
   const mountedRef = useRef(true);
+  const currentServerRef = useRef(server);
+  currentServerRef.current = server;
   const currentVmidRef = useRef(vmid);
   currentVmidRef.current = vmid;
   const appReqRef = useRef(0);
@@ -83,12 +86,13 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     setLoading(true);
     setError('');
     setLoadStatus(null);
+    const pair = overviewRef.current?.sources?.proxmox?.[server];
     const baseline = {
-      proxmoxAsOf: overviewRef.current?.sources?.proxmox?.asOf ?? null,
-      hostAsOf: overviewRef.current?.sources?.host?.asOf ?? null,
+      proxmoxAsOf: pair?.proxmox?.asOf ?? null,
+      hostAsOf: pair?.host?.asOf ?? null,
     };
     try {
-      const data = await api.get(`/api/apps/${vmid}`);
+      const data = await api.get(apiBase);
       if (reqId !== appReqRef.current) return null;
       setDetailApp(data);
       setDetailMeta(baseline);
@@ -103,28 +107,29 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     } finally {
       if (reqId === appReqRef.current) setLoading(false);
     }
-  }, [vmid]);
+  }, [apiBase, server]);
 
   const checkUpdates = async () => {
     if (hostDown) return;
+    const reqServer = server;
     const reqVmid = vmid;
     const reqId = ++checkReqRef.current;
     setCheckingUpdates(true);
     setCheckNotice(null);
     try {
-      const res = await api.post('/api/versions/check', { vmid: reqVmid });
+      const res = await api.post('/api/versions/check', { server: reqServer, vmid: reqVmid });
       const fresh = await loadApp();
       await onRefreshOverview?.();
-      if (!mountedRef.current || currentVmidRef.current !== reqVmid || reqId !== checkReqRef.current) return;
+      if (!mountedRef.current || currentServerRef.current !== reqServer || currentVmidRef.current !== reqVmid || reqId !== checkReqRef.current) return;
       const outcome = checkOneResult(res, fresh);
       if (outcome.kind === 'error') setCheckNotice({ tone: 'bad', text: outcome.message });
       else if (outcome.kind === 'up-to-date') setCheckNotice({ tone: 'good', text: outcome.message });
     } catch (err) {
-      if (mountedRef.current && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
+      if (mountedRef.current && currentServerRef.current === reqServer && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
         setCheckNotice({ tone: 'bad', text: err.message });
       }
     } finally {
-      if (mountedRef.current && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
+      if (mountedRef.current && currentServerRef.current === reqServer && currentVmidRef.current === reqVmid && reqId === checkReqRef.current) {
         setCheckingUpdates(false);
       }
     }
@@ -133,20 +138,20 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
   const loadHistory = useCallback(async (r) => {
     const reqId = ++historyReqRef.current;
     try {
-      const data = await api.get(`/api/apps/${vmid}/history?range=${r}`);
+      const data = await api.get(`${apiBase}/history?range=${r}`);
       if (reqId !== historyReqRef.current) return;
       setHistory(data);
     } catch {
       if (reqId === historyReqRef.current) setHistory(null);
     }
-  }, [vmid]);
+  }, [apiBase]);
 
   const loadVars = useCallback(async () => {
     if (!isAdmin) return;
     const reqId = ++varsReqRef.current;
     setVarsError('');
     try {
-      const data = await api.get(`/api/apps/${vmid}/variables`);
+      const data = await api.get(`${apiBase}/variables`);
       if (reqId !== varsReqRef.current) return;
       setVars(data);
       setDraftEnv({ ...(data.env || {}) });
@@ -156,21 +161,21 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
       if (reqId !== varsReqRef.current) return;
       setVarsError(err.message);
     }
-  }, [vmid, isAdmin]);
+  }, [apiBase, isAdmin]);
 
   const loadBackups = useCallback(async () => {
     if (!isAdmin) return;
     const reqId = ++backupsReqRef.current;
     setBackupsError('');
     try {
-      const data = await api.get(`/api/apps/${vmid}/backups`);
+      const data = await api.get(`${apiBase}/backups`);
       if (reqId !== backupsReqRef.current) return;
       setBackups(data.backups || []);
     } catch (err) {
       if (reqId !== backupsReqRef.current) return;
       setBackupsError(err.message);
     }
-  }, [vmid, isAdmin]);
+  }, [apiBase, isAdmin]);
 
   useEffect(() => {
     setDetailApp(null);
@@ -193,27 +198,28 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     checkReqRef.current += 1;
     setTab('overview');
     deleteInFlightRef.current = null;
-  }, [vmid]);
+  }, [server, vmid]);
 
   const rawApp = useMemo(
     () => mergeAppWithOverview(detailApp, detailMeta, overview),
     [detailApp, detailMeta, overview],
   );
-  const app = rawApp && rawApp.vmid === vmid ? rawApp : null;
+  const app = rawApp && rawApp.server === server && rawApp.vmid === vmid ? rawApp : null;
   const manageOnly = isManageOnly(app);
   const hasApp = Boolean(app);
   const liveOp = app?.operation || null;
-  const hostErr = overview?.sources?.host?.error;
+  const srcPair = overview?.sources?.proxmox?.[server];
+  const hostErr = srcPair?.host?.error;
   const hostDown = Boolean(hostErr);
   const hostReason = hostDown ? `Console helper is not answering: ${hostErr}` : '';
-  const pveErr = overview?.sources?.proxmox?.error;
+  const pveErr = srcPair?.proxmox?.error;
   const busyOp = Boolean(liveOp && !liveOp.outcome);
   const isRunning = app?.status === 'running';
   const canOpenDelete = Boolean(isAdmin && app?.listed && !isRunning && !busyOp && !deleting && !hostDown);
 
   useEffect(() => {
     if (!deleteTarget || deleteInFlightRef.current) return;
-    if (!app || app.vmid !== deleteTarget.vmid) return;
+    if (!app || app.server !== deleteTarget.server || app.vmid !== deleteTarget.vmid) return;
     if (!app.listed || (app.uid ?? null) !== deleteTarget.uid) {
       setDeleteTarget(null);
       setDeleteConfirmName('');
@@ -238,7 +244,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     if (hostDown) return;
     setPowerBusy(true);
     try {
-      await api.post(`/api/apps/${vmid}/power`, { action });
+      await api.post(`${apiBase}/power`, { action });
       onNotify?.(`Sent "${action}" to ${app?.name}.`, 'good');
       await loadApp();
       await onRefreshOverview?.();
@@ -259,7 +265,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     setSavingVars(true);
     try {
       const id = makeOpId();
-      await api.post(`/api/apps/${vmid}/variables`, {
+      await api.post(`${apiBase}/variables`, {
         id,
         revision: vars.revision,
         set: setObj,
@@ -290,7 +296,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     setRollingBack(true);
     try {
       const id = makeOpId();
-      await api.post(`/api/apps/${vmid}/rollback`, {
+      await api.post(`${apiBase}/rollback`, {
         id,
         volid: rollbackTarget.volid,
         confirm: confirmName,
@@ -309,7 +315,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
   const doUnlist = async () => {
     if (hostDown) return;
     try {
-      await api.del(`/api/apps/${vmid}/enroll`);
+      await api.del(`${apiBase}/enroll`);
       setUnlistOpen(false);
       onNotify?.(`${app?.name} removed from ${APP_NAME} management. The container was not touched.`, 'good');
       await onRefreshOverview?.();
@@ -324,6 +330,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     setDeleteConfirmName('');
     setDeleteError('');
     setDeleteTarget({
+      server: app.server,
       vmid: app.vmid,
       uid: app.uid ?? null,
       name: app.name,
@@ -344,6 +351,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
       deleteInFlightRef.current
       || !deleteTarget
       || !app
+      || app.server !== deleteTarget.server
       || app.vmid !== deleteTarget.vmid
       || deleteConfirmName !== deleteTarget.name
       || app.status === 'running'
@@ -354,41 +362,41 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
     }
     const reqToken = {};
     deleteInFlightRef.current = reqToken;
-    const { vmid: reqVmid, uid: reqUid, name: reqName } = deleteTarget;
+    const { server: reqServer, vmid: reqVmid, uid: reqUid, name: reqName } = deleteTarget;
     setDeleting(true);
     setDeleteError('');
     try {
       const id = makeOpId();
-      const res = await api.post(`/api/apps/${reqVmid}/delete`, {
+      const res = await api.post(`/api/servers/${encodeURIComponent(reqServer)}/apps/${reqVmid}/delete`, {
         id,
         uid: reqUid,
         confirm: deleteConfirmName,
       });
       const opId = res?.operation || id;
-      if (!mountedRef.current || currentVmidRef.current !== reqVmid || deleteInFlightRef.current !== reqToken) return;
+      if (!mountedRef.current || currentServerRef.current !== reqServer || currentVmidRef.current !== reqVmid || deleteInFlightRef.current !== reqToken) return;
       setDeleteTarget(null);
       setDeleteConfirmName('');
       onNotify?.(`Deletion started for ${reqName}.`, 'warn');
       navigate(`/operations/${opId}`);
     } catch (err) {
-      if (!mountedRef.current || currentVmidRef.current !== reqVmid || deleteInFlightRef.current !== reqToken) return;
+      if (!mountedRef.current || currentServerRef.current !== reqServer || currentVmidRef.current !== reqVmid || deleteInFlightRef.current !== reqToken) return;
       setDeleteError(err.message);
     } finally {
       if (deleteInFlightRef.current === reqToken) {
         deleteInFlightRef.current = null;
-        if (mountedRef.current && currentVmidRef.current === reqVmid) setDeleting(false);
+        if (mountedRef.current && currentServerRef.current === reqServer && currentVmidRef.current === reqVmid) setDeleting(false);
       }
     }
   };
 
-  const serverName = overview?.server?.name || null;
-  const serverEntry = serverName ? buildServerEntries(overview, storage).find((e) => e.id === 'proxmox') : null;
+  const serverEntry = buildServerEntries(overview, storage).find((e) => e.id === `proxmox/${server}`) || null;
+  const serverName = serverEntry?.name || (overview?.servers || []).find((s) => s.id === server)?.name || server;
   const ociStore = useMemo(() => ociStorageBreakdown(serverEntry?.storage, vmid), [serverEntry?.storage, vmid]);
   const appColor = useMemo(
     () => resolveAppColor(serverEntry, { kind: 'oci', vmid }, 'var(--srv, var(--accent))'),
     [serverEntry, vmid],
   );
-  const pveBasePath = serverEntry?.path || serverBasePath('proxmox');
+  const pveBasePath = serverEntry?.path || serverBasePath('proxmox', server);
   const baseCrumbs = serverName
     ? [
       { label: 'Servers', to: '/' },
@@ -488,7 +496,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
             </button>
           )}
           {isAdmin && app.listed && !manageOnly && app.allowed && !busyOp && app.update && (
-            <button type="button" className="btn primary" disabled={hostDown} title={hostReason || undefined} onClick={() => navigate(`/apps/${app.vmid}/review`)}>
+            <button type="button" className="btn primary" disabled={hostDown} title={hostReason || undefined} onClick={() => navigate(ociReviewPath(server, app.vmid))}>
               {`Update to ${app.update.tag}`}
             </button>
           )}
@@ -591,13 +599,14 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
                         )}
                       </div>
                       {sysHere.map((p) => {
-                        const sameApp = p.same !== undefined && p.same !== null ? (overview?.apps || []).find((a) => Number(a.vmid) === Number(p.same)) : null;
+                        const sameApp = p.same !== undefined && p.same !== null ? (overview?.apps || []).find((a) => a.server === server && Number(a.vmid) === Number(p.same)) : null;
+                        const sameUrl = p.same !== undefined && p.same !== null ? ociAppPath(server, p.same) : null;
                         return (
                           <div key={`sys-${p.key}`} className="pbox-part">
                             <div><strong>System</strong><small>Container root ({p.path || '/'})</small></div>
                             <span className="mono">
-                              {p.same !== undefined && p.same !== null ? (
-                                <a href={`/apps/${p.same}`} style={{ color: 'var(--srv, var(--accent))', textDecoration: 'none', fontWeight: 600 }} onClick={(e) => { e.preventDefault(); navigate(`/apps/${p.same}`); }}>
+                              {sameUrl ? (
+                                <a href={sameUrl} style={{ color: 'var(--srv, var(--accent))', textDecoration: 'none', fontWeight: 600 }} onClick={(e) => { e.preventDefault(); navigate(sameUrl); }}>
                                   Counted in {sameApp?.name || `CT ${p.same}`}
                                 </a>
                               ) : (
@@ -608,13 +617,14 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
                         );
                       })}
                       {dataHere.map((p) => {
-                        const sameApp = p.same !== undefined && p.same !== null ? (overview?.apps || []).find((a) => Number(a.vmid) === Number(p.same)) : null;
+                        const sameApp = p.same !== undefined && p.same !== null ? (overview?.apps || []).find((a) => a.server === server && Number(a.vmid) === Number(p.same)) : null;
+                        const sameUrl = p.same !== undefined && p.same !== null ? ociAppPath(server, p.same) : null;
                         return (
                           <div key={`data-${p.key}`} className="pbox-part">
                             <div><strong>Data</strong><small>{p.path || p.volume}</small></div>
                             <span className="mono">
-                              {p.same !== undefined && p.same !== null ? (
-                                <a href={`/apps/${p.same}`} style={{ color: 'var(--srv, var(--accent))', textDecoration: 'none', fontWeight: 600 }} onClick={(e) => { e.preventDefault(); navigate(`/apps/${p.same}`); }}>
+                              {sameUrl ? (
+                                <a href={sameUrl} style={{ color: 'var(--srv, var(--accent))', textDecoration: 'none', fontWeight: 600 }} onClick={(e) => { e.preventDefault(); navigate(sameUrl); }}>
                                   Counted in {sameApp?.name || `CT ${p.same}`}
                                 </a>
                               ) : (
@@ -997,6 +1007,7 @@ export function DetailPage({ vmid, overview, storage, user, navigate, onNotify, 
 
       {tab === 'console' && isAdmin && (
         <ContainerConsole
+          server={server}
           vmid={app.vmid}
           appName={app.name}
           disabled={busyOp || Boolean(pveErr) || hostDown}

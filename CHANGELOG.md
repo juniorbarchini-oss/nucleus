@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Nucleus can now keep several Proxmox servers apart: each one with its own apps, versions, terminal and queue of updates, even when two of them use the same number for a container. One that is off neither hides nor holds the others. The button to add them comes in the next version.
+- Every app has the address of its server, such as `/servers/proxmox/pve1/apps/9901`. The old addresses still work while there is only one Proxmox server.
+- What was kept about your server is converted by itself the first time. To go back to an earlier version, use the backup that the update makes.
+- When a server is connected again during an update, the update is followed to its end.
+
 ## 1.0.5
 
 - Proxmox is no longer shown as disconnected for a few seconds when it closes an idle connection, nor in Settings when it is only slow to answer.

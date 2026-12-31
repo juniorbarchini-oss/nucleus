@@ -3,7 +3,7 @@ import { api, setConnectionLostHandler, setUnauthorizedHandler } from './lib/api
 import { APP_NAME } from './lib/brand.js';
 import { mergeOverview } from './lib/format.js';
 import { createLiveBus } from './lib/live.js';
-import { matchRoute, usePathname } from './lib/router.js';
+import { matchRoute, resolveLegacyRoute, usePathname } from './lib/router.js';
 import {
   RESTART_POLL_MS, RESTART_TIMEOUT_MS, decideRestartStep, isSelfUpdateTarget,
   readSelfRestart, restartTargetUrl, writeSelfRestart,
@@ -72,10 +72,13 @@ export function App() {
     try { localStorage.setItem('oci-console-theme', theme); } catch {}
   }, [theme]);
 
-  // Redirect legacy routes (e.g. /containers -> /)
+  // Redirect legacy routes (e.g. /containers -> /, or single-Proxmox paths when unambiguous).
+  const proxmoxServers = appState?.servers || overview?.servers || [];
+  const legacyTarget = appState?.user && route.legacy ? resolveLegacyRoute(route, proxmoxServers) : null;
   useEffect(() => {
-    if (route.redirect) navigate(route.redirect, { replace: true });
-  }, [route.redirect, navigate]);
+    const target = route.redirect || legacyTarget;
+    if (target) navigate(target, { replace: true });
+  }, [route.redirect, legacyTarget, navigate]);
 
   const notify = useCallback((message, tone = 'info') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -174,7 +177,7 @@ export function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setAppState((prev) => (prev ? { ...prev, user: null, server: null, docker: 0 } : prev));
+      setAppState((prev) => (prev ? { ...prev, user: null, servers: [], docker: 0 } : prev));
       forget();
     });
     // An error may also be about a server, not the console: only its own silence is a restart.
@@ -251,7 +254,7 @@ export function App() {
     updateSelfRestart({ ...cur, startedAt: Date.now(), restarting: true });
   }, [updateSelfRestart]);
 
-  const anything = Boolean(appState?.server || appState?.docker);
+  const anything = Boolean(appState?.servers?.length || appState?.docker);
 
   useEffect(() => {
     if (!appState?.user || !anything) {
@@ -326,7 +329,7 @@ export function App() {
   useEffect(() => {
     if (!needsStorage) return;
     loadStorage();
-  }, [needsStorage, route.page, route.id, route.project, route.vmid, route.host, route.name, loadStorage]);
+  }, [needsStorage, route.page, route.id, route.server, route.project, route.vmid, route.host, route.name, loadStorage]);
 
   // Poll every 3s ONLY while a server is actively measuring; otherwise refresh every 60s while visible.
   useEffect(() => {
@@ -385,7 +388,7 @@ export function App() {
     );
   }
 
-  if (appState.setup || (appState.user?.role === 'admin' && !appState.server?.connected && route.page === 'setup')) {
+  if (appState.setup || (appState.user?.role === 'admin' && !appState.servers?.some((s) => s.connected) && route.page === 'setup')) {
     return (
       <>
         <SetupPage
@@ -411,7 +414,7 @@ export function App() {
           onToggleTheme={setTheme}
           onSignedIn={async () => {
             const s = await loadState();
-            if (s?.user?.role === 'admin' && !s.server && !s.docker) navigate('/setup', { replace: true });
+            if (s?.user?.role === 'admin' && !s.servers?.length && !s.docker) navigate('/setup', { replace: true });
             else navigate(route.page === 'login' || route.page === 'setup' ? '/' : pathname, { replace: true });
           }}
         />
@@ -421,7 +424,9 @@ export function App() {
   }
 
   let body;
-  if (route.page === 'home') {
+  if (route.legacy || route.redirect) {
+    body = null;
+  } else if (route.page === 'home') {
     body = (
       <HomePage
         overview={overview}
@@ -521,7 +526,8 @@ export function App() {
   } else if (route.page === 'detail') {
     body = (
       <DetailPage
-        key={route.vmid}
+        key={`${route.server}/${route.vmid}`}
+        server={route.server}
         vmid={route.vmid}
         overview={overview}
         storage={storage}
@@ -569,7 +575,7 @@ export function App() {
       />
     );
   } else if (route.page === 'review') {
-    body = <ReviewPage vmid={route.vmid} user={appState.user} navigate={navigate} onNotify={notify} />;
+    body = <ReviewPage key={`${route.server}/${route.vmid}`} server={route.server} vmid={route.vmid} overview={overview} user={appState.user} navigate={navigate} onNotify={notify} />;
   } else if (route.page === 'operation') {
     body = (
       <OperationPage
@@ -585,13 +591,13 @@ export function App() {
       />
     );
   } else if (route.page === 'operations') {
-    body = <OperationsPage liveBus={liveBus} navigate={navigate} />;
+    body = <OperationsPage overview={overview} liveBus={liveBus} navigate={navigate} />;
   } else if (route.page === 'resources') {
     body = <ResourcesPage overview={overview} />;
   } else if (route.page === 'new') {
-    body = <NewAppPage user={appState.user} navigate={navigate} onNotify={notify} />;
+    body = <NewAppPage servers={overview?.servers || appState.servers || []} search={search} user={appState.user} navigate={navigate} onNotify={notify} />;
   } else if (route.page === 'adopt') {
-    body = <AdoptPage user={appState.user} navigate={navigate} onNotify={notify} onRefreshOverview={loadOverview} />;
+    body = <AdoptPage servers={overview?.servers || appState.servers || []} search={search} user={appState.user} navigate={navigate} onNotify={notify} onRefreshOverview={loadOverview} />;
   } else if (route.page === 'settings') {
     body = (
       <SettingsPage

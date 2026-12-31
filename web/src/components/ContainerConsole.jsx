@@ -6,7 +6,7 @@ import { consoleWsUrl } from '../lib/api.js';
 import { Banner } from './Ui.jsx';
 import { Icon } from './Icons.jsx';
 
-export function ContainerConsole({ vmid, appName, disabled, reason }) {
+export function ContainerConsole({ server, vmid, appName, disabled, reason }) {
   const hostRef = useRef(null);
   const [connState, setConnState] = useState('connecting');
   const [message, setMessage] = useState('Opening terminal session…');
@@ -34,7 +34,7 @@ export function ContainerConsole({ vmid, appName, disabled, reason }) {
     setConnState('connecting');
     setMessage('Connecting to container console…');
 
-    const ws = new WebSocket(consoleWsUrl(vmid));
+    const ws = new WebSocket(consoleWsUrl(server, vmid));
     ws.binaryType = 'arraybuffer';
     const encoder = new TextEncoder();
 
@@ -93,7 +93,7 @@ export function ContainerConsole({ vmid, appName, disabled, reason }) {
       try { ws.close(); } catch {}
       term.dispose();
     };
-  }, [vmid, appName, disabled, nonce]);
+  }, [server, vmid, appName, disabled, nonce]);
 
   if (disabled) {
     return (

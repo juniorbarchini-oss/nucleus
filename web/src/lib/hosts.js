@@ -1,5 +1,6 @@
 // The cards of the first page: one for each machine, all with the same parts.
 import { appImageLabel, dockerImageLabel, dockerTone, fmtOpKind, isManageOnly, isNum, newVersion, pctOf } from './format.js';
+import { ociAppKey, ociAppPath, ociReviewPath } from './servers.js';
 import { canSelfUpdate } from './version.js';
 
 const HIGH = 90;
@@ -31,7 +32,7 @@ export function checkOneResult(res, app) {
 function ociRow(app) {
   const off = app.status !== 'running';
   return {
-    app, kind: 'oci', key: `oci/${app.vmid}`, name: app.name, id: app.vmid, to: `/apps/${app.vmid}`, review: `/apps/${app.vmid}/review`,
+    app, kind: 'oci', key: ociAppKey(app.server, app.vmid), name: app.name, id: app.vmid, to: ociAppPath(app.server, app.vmid), review: ociReviewPath(app.server, app.vmid),
     label: appImageLabel(app).replace(/^docker\.io\/(library\/)?/, ''), place: app.ip || null, url: app.url || null, tone: off ? 'off' : 'good', state: app.status || 'unknown', off,
     memory: app.memory || {}, cpu: app.cpu, can: canUpdate(app), hand: null, news: app.update ? `${app.update.tag} available` : null,
   };
@@ -104,14 +105,16 @@ function card({ name, kind, system, error, asOf, machine, rows }) {
 
 export function hostCards(overview) {
   if (!overview) return [];
-  const { server, host, apps = [], docker = [], sources = {} } = overview;
+  const { servers = [], apps = [], docker = [], sources = {} } = overview;
   const cards = [];
-  if (server) {
-    const failed = sources.proxmox?.error ? sources.proxmox : sources.host?.error ? sources.host : null;
+  for (const s of servers) {
+    const pair = sources.proxmox?.[s.id] || {};
+    const failed = pair.proxmox?.error ? pair.proxmox : pair.host?.error ? pair.host : null;
     cards.push(card({
-      name: server.name, kind: 'oci', system: `Proxmox VE ${server.version || ''}`.trim(), error: failed?.error || null, asOf: (failed || sources.proxmox)?.asOf ?? null,
-      machine: { ...host, uptime: server.uptime }, rows: apps.map(ociRow),
+      name: s.name, kind: 'oci', system: `Proxmox VE ${s.version || ''}`.trim(), error: failed?.error || null, asOf: (failed || pair.proxmox)?.asOf ?? null,
+      machine: { ...(s.host || {}), uptime: s.uptime }, rows: apps.filter((a) => a.server === s.id).map(ociRow),
     }));
+    cards[cards.length - 1].key = `oci/${s.id}`;
   }
   for (const name of Object.keys(sources.docker || {}).sort()) {
     const { error, asOf, machine } = sources.docker[name];

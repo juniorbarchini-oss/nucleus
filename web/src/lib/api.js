@@ -74,7 +74,7 @@ export const api = {
   del: (path, body) => request('DELETE', path, body),
 };
 
-export function consoleWsUrl(vmid) {
+export function consoleWsUrl(server, vmid) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/api/apps/${encodeURIComponent(vmid)}/console`;
+  return `${proto}//${location.host}/api/servers/${encodeURIComponent(server)}/apps/${encodeURIComponent(vmid)}/console`;
 }

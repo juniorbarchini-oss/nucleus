@@ -4,7 +4,7 @@ import { OUTCOME_TONE, fmtOpKind, fmtOpOutcome, fmtOpStep, fmtTime, orDash, plac
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState } from '../components/Ui.jsx';
 
-export function OperationsPage({ liveBus, navigate }) {
+export function OperationsPage({ overview, liveBus, navigate }) {
   const [ops, setOps] = useState(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all');
@@ -15,11 +15,13 @@ export function OperationsPage({ liveBus, navigate }) {
     try {
       const data = await api.get('/api/operations');
       setOps(data.operations || []);
-      setSilent([['Proxmox', data.sources?.host], ...Object.entries(data.sources?.docker || {})].filter(([, why]) => why));
+      const nameById = new Map((overview?.servers || []).map((s) => [s.id, s.name]));
+      const pveSilent = Object.entries(data.sources?.proxmox || {}).map(([id, why]) => [nameById.get(id) || id, why]);
+      setSilent([...pveSilent, ...Object.entries(data.sources?.docker || {})].filter(([, why]) => why));
     } catch (err) {
       setError(err.message);
     }
-  }, []);
+  }, [overview?.servers]);
 
   useEffect(() => { load(); }, [load]);
 

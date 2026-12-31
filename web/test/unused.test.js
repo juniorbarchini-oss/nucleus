@@ -28,7 +28,7 @@ test('storageUnusedCount sums images and volumes across Docker hosts only', () =
   assert.equal(storageUnusedCount(null), 0);
   assert.equal(storageUnusedCount({
     servers: [
-      { id: 'proxmox', kind: 'proxmox', unused: null },
+      { id: 'proxmox/pve1', kind: 'proxmox', unused: null },
       { id: 'docker/media', kind: 'docker', unused: { images: 3, volumes: 2, bytes: 1000 } },
       { id: 'docker/edge', kind: 'docker', unused: { images: 1, volumes: 0, bytes: 500 } },
       { id: 'docker/services', kind: 'docker', unused: null },
@@ -119,11 +119,11 @@ test('parseRemoveResult rejects truncated HTTP 200 null or malformed responses',
 test('mergeOverview treats a newer asOf: null reset as a hard boundary in both permutations', () => {
   const olderReading = {
     at: '2026-12-27T12:00:00Z',
-    server: null,
-    host: null,
+    servers: [],
     apps: [],
     docker: [{ host: 'media', name: 'old-app', status: 'running' }],
     sources: {
+      proxmox: {},
       docker: {
         media: {
           asOf: '2026-12-27T11:59:55Z',
@@ -137,11 +137,11 @@ test('mergeOverview treats a newer asOf: null reset as a hard boundary in both p
   };
   const newerReset = {
     at: '2026-12-27T12:00:10Z',
-    server: null,
-    host: null,
+    servers: [],
     apps: [],
     docker: [],
     sources: {
+      proxmox: {},
       docker: {
         media: {
           asOf: null,

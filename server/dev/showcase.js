@@ -11,10 +11,14 @@ import { HEADERS } from '../guard.js';
 import { makeApp } from '../index.js';
 import { leftovers as counted, shape } from '../storage.js';
 import { makeStore } from '../store.js';
-import { containers, disks, folders, machines, ocis } from './showcase-data.js';
+import { containers, disks, extraOcis, folders, machines, ocis as baseOcis } from './showcase-data.js';
 
 const [port = 8098, web] = process.argv.slice(2);
 const STEP = Number(process.env.STEP ?? 1500);
+const SERVERS = Number(process.env.SERVERS ?? 1);
+const pveServers = SERVERS >= 2 ? [{ id: 'pve1', name: 'pve1' }, { id: 'pve2', name: 'pve2' }] : [{ id: 'pve1', name: 'pve1' }];
+const pveIds = pveServers.map((s) => s.id);
+const ocis = SERVERS >= 2 ? [...baseOcis, ...extraOcis] : baseOcis;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oci-console-showcase-'));
 const store = makeStore(path.join(dir, 'data'));
 const auth = makeAuth({ store });
@@ -55,9 +59,12 @@ function versionPayload() {
           ready,
         }
       : null,
-    program: VERSION_MODE === 'failed'
-      ? { version: '0.9.8', state: 'failed', error: 'The program could not be updated.' }
-      : { version: selfVersion, state: 'current', error: null },
+    programs: Object.fromEntries(pveIds.map((id) => [
+      id,
+      VERSION_MODE === 'failed'
+        ? { version: '0.9.8', state: 'failed', error: 'The program could not be updated.' }
+        : { version: selfVersion, state: 'current', error: null },
+    ])),
   };
 }
 
@@ -66,11 +73,11 @@ const newer = (tag, seed) => (tag ? { tag, digest: digest(seed + tag), blocked: 
 const busyWith = (match) => operations.find((o) => !o.outcome && match(o)) ?? null;
 const brief = (op) => op && { id: op.id, kind: op.kind, step: op.step, outcome: op.outcome };
 const appOf = (a) => ({
-  kind: 'oci', vmid: a.vmid, uid: `uid${a.vmid}`, name: a.name, status: a.status ?? 'running', listed: true, allowed: true, ip: a.ip, url: a.port ? `http://${a.ip}:${a.port}/` : null,
-  image: a.image, tag: a.tag, digest: digest(a.name + a.tag), memory: { used: a.memory * MB, total: a.most * MB }, cpu: a.status === 'stopped' ? 0 : wave(a.cpu, Date.now() / 9000), cores: 1,
+  kind: 'oci', server: a.server, vmid: a.vmid, uid: `uid-${a.server}-${a.vmid}`, name: a.name, status: a.status ?? 'running', listed: true, allowed: true, ip: a.ip, url: a.port ? `http://${a.ip}:${a.port}/` : null,
+  image: a.image, tag: a.tag, digest: digest(a.server + a.name + a.tag), memory: { used: a.memory * MB, total: a.most * MB }, cpu: a.status === 'stopped' ? 0 : wave(a.cpu, Date.now() / 9000), cores: 1,
   net: { in: a.cpu * 90000, out: a.cpu * 41000 }, uptime: a.status === 'stopped' ? 0 : 864000, spark: Array.from({ length: 48 }, (_, i) => (a.status === 'stopped' ? null : wave(a.cpu, i))),
   disks: [{ key: 'rootfs', path: '/', volume: `${a.system[0]}:vm-${a.vmid}-disk-0`, used: a.system[1] * MB, total: 1.5e9, backup: true }, ...(a.data ? [{ key: 'mp0', path: a.data[2], volume: `${a.data[0]}:vm-${a.vmid}-disk-1`, used: a.data[1] * MB, total: a.data[1] * MB * 3, backup: true }] : [])],
-  update: a.update ? { tag: a.update, digest: digest(a.name + a.update) } : null, checkedAt: ago(95), checkError: null, lastBackup: ago(620), operation: brief(busyWith((o) => o.vmid === a.vmid)),
+  update: a.update ? { tag: a.update, digest: digest(a.server + a.name + a.update) } : null, checkedAt: ago(95), checkError: null, lastBackup: ago(620), operation: brief(busyWith((o) => o.server === a.server && o.vmid === a.vmid)),
 });
 const isReadySelf = (c) => Boolean(c.self && VERSION_MODE !== 'manual');
 const effectiveImage = (c) => (isReadySelf(c) ? NUCLEUS_IMAGE : c.image);
@@ -96,22 +103,33 @@ const machine = (name) => {
 };
 function overview() {
   const at = new Date().toISOString();
-  const pve1 = machine('pve1');
+  const servers = pveServers.map((s) => {
+    const m = machine(s.id);
+    return {
+      id: s.id,
+      name: s.name,
+      version: '9.3.1',
+      uptime: m.uptime,
+      host: { cpu: m.cpu, cores: m.cores, load: m.load, memory: m.memory, storages: disks[s.id].map((d) => ({ name: d.names[0], type: 'lvmthin', used: d.used, total: d.total })) },
+    };
+  });
   return {
-    server: { name: 'pve1', version: '9.3.1', uptime: pve1.uptime }, at,
-    host: { cpu: pve1.cpu, cores: pve1.cores, load: pve1.load, memory: pve1.memory, storages: disks.pve1.map((d) => ({ name: d.names[0], type: 'lvmthin', used: d.used, total: d.total })) },
+    servers, at,
     apps: ocis.map(appOf), docker: containers.map(dockerOf), queue: queue.map(({ op, ...q }) => q),
-    sources: { proxmox: { asOf: at, error: null, late: false }, host: { asOf: at, error: null, late: false }, docker: Object.fromEntries(hostNames.map((h) => [h, { asOf: at, error: null, late: false, machine: machine(h), machineAt: at }])) },
+    sources: {
+      proxmox: Object.fromEntries(pveIds.map((id) => [id, { proxmox: { asOf: at, error: null, late: false }, host: { asOf: at, error: null, late: false } }])),
+      docker: Object.fromEntries(hostNames.map((h) => [h, { asOf: at, error: null, late: false, machine: machine(h), machineAt: at }])),
+    },
   };
 }
 
 // Where the space goes.
-const DAY = { pve1: 40, media: 130, edge: 75, services: 12 };
+const DAY = { pve1: 40, pve2: 22, media: 130, edge: 75, services: 12 };
 const measuring = new Set();
 function partsOf(name) {
-  if (name === 'pve1') {
-    return ocis.flatMap((a) => [['system', 'rootfs', '/', a.system], ...(a.data ? [['data', 'mp0', a.data[2], a.data]] : [])].map(([kind, key, where, [disk, size]], i) => ({
-      kind, vmid: a.vmid, key, path: where, volume: `${disk}:vm-${a.vmid}-disk-${i}`, disk: disks.pve1.find((d) => d.names.includes(disk)).id, bytes: size * MB })));
+  if (pveIds.includes(name)) {
+    return ocis.filter((a) => a.server === name).flatMap((a) => [['system', 'rootfs', '/', a.system], ...(a.data ? [['data', 'mp0', a.data[2], a.data]] : [])].map(([kind, key, where, [disk, size]], i) => ({
+      kind, vmid: a.vmid, key, path: where, volume: `${disk}:vm-${a.vmid}-disk-${i}`, disk: disks[name].find((d) => d.names.includes(disk)).id, bytes: size * MB })));
   }
   const here = containers.filter((c) => c.host === name);
   const disk = disks[name][0].id;
@@ -122,9 +140,12 @@ function partsOf(name) {
     ...folders.filter((f) => f.host === name).map((f) => ({ kind: 'data', type: !f.source.startsWith('/') ? 'volume' : 'bind', source: f.source, disk: f.disk, bytes: f.size === null ? null : f.size * MB, users: f.users, network: f.disk === null })),
   ];
 }
-const storage = () => ({ servers: ['pve1', ...hostNames].map((name) => ({
-  id: name === 'pve1' ? 'proxmox' : `docker/${name}`, kind: name === 'pve1' ? 'proxmox' : 'docker', name, at: ago(DAY[name]), measuring: measuring.has(name), error: null, unused: name === 'pve1' ? null : counted(leftovers(name)), ...shape({ disks: disks[name], parts: partsOf(name) }),
-})) });
+const storage = () => ({ servers: [...pveIds, ...hostNames].map((name) => {
+  const isPve = pveIds.includes(name);
+  return {
+    id: isPve ? `proxmox/${name}` : `docker/${name}`, kind: isPve ? 'proxmox' : 'docker', name, at: ago(DAY[name]), measuring: measuring.has(name), error: null, unused: isPve ? null : counted(leftovers(name)), ...shape({ disks: disks[name], parts: partsOf(name) }),
+  };
+}) });
 
 // What nothing uses any more.
 const left = {};
@@ -160,22 +181,23 @@ function past(kind, minutes, target, tag, more = {}) {
   const steps = STEPS[kind].split(' ');
   const outcome = more.outcome ?? GOOD[kind];
   const events = [...steps.map((s, i) => ({ n: i + 1, t: ago(minutes - i * 0.1), step: s, kind: 'step', text: s })), { n: steps.length + 1, t: ago(minutes - 1), step: steps.at(-1), kind: 'end', text: more.detail ?? 'Everything is running.' }];
-  operations.push({ id: crypto.randomBytes(5).toString('hex'), kind, vmid: null, app: null, ...target, tag, created: ago(minutes), step: steps.at(-1), outcome, detail: 'Everything is running.', resolved: false, from: null, containers: target.app ? [target.name] : undefined, ...more, events });
+  operations.push({ id: crypto.randomBytes(5).toString('hex'), kind, server: target.app ? undefined : (target.server ?? 'pve1'), vmid: null, app: null, ...target, tag, created: ago(minutes), step: steps.at(-1), outcome, detail: 'Everything is running.', resolved: false, from: null, containers: target.app ? [target.name] : undefined, ...more, events });
 }
 const D1 = 1440;
 past('docker-update', 190, { name: 'tandem', app: { host: 'edge', name: 'tandem' } }, '0.49.2', { from: '0.49.1' });
-past('update', 230, { name: 'tandem', vmid: 131 }, '0.49.2');
+past('update', 230, { name: 'tandem', server: 'pve1', vmid: 131 }, '0.49.2');
+if (SERVERS >= 2) past('update', 310, { name: 'paperless', server: 'pve2', vmid: 202 }, '2.14.0');
 past('docker-update', 2 * D1, { name: 'librenms', app: { host: 'services', name: 'librenms' } }, '26.12.2', { from: '26.12.1', containers: ['librenms', 'librenms_db'] });
 past('docker-update', 3 * D1, { name: 'prowlarr', app: { host: 'media', name: 'prowlarr' } }, '1.33.0', { from: '1.32.2', outcome: 'rolled-back', detail: 'The new version did not stay up, so the previous one is back with its data.' });
-past('variables', 5 * D1, { name: 'router-acs', vmid: 304 }, null);
-past('update', 8 * D1, { name: 'vaultwarden', vmid: 202 }, '1.38.0');
+past('variables', 5 * D1, { name: 'router-acs', server: 'pve1', vmid: 304 }, null);
+past('update', 8 * D1, { name: 'vaultwarden', server: 'pve1', vmid: 202 }, '1.38.0');
 operations.sort((a, b) => b.created.localeCompare(a.created));
 
 function run(kind, id, target, tag, done = () => {}) {
   const known = operations.find((o) => o.id === id);
   if (known) return { operation: known.id };
   const steps = STEPS[kind].split(' ');
-  const op = { id, kind, vmid: null, app: null, ...target, tag: tag ?? null, created: new Date().toISOString(), step: null, outcome: null, detail: '', resolved: false, events: [] };
+  const op = { id, kind, server: target.app ? undefined : (target.server ?? null), vmid: null, app: null, ...target, tag: tag ?? null, created: new Date().toISOString(), step: null, outcome: null, detail: '', resolved: false, events: [] };
   operations.unshift(op);
   const tell = (event) => {
     op.events.push({ n: op.events.length + 1, t: new Date().toISOString(), step: op.step, ...event });
@@ -200,20 +222,22 @@ function run(kind, id, target, tag, done = () => {}) {
   setTimeout(next, STEP / 3);
   return { operation: id };
 }
-const mineOci = (vmid) => ocis.find((a) => a.vmid === Number(vmid)) ?? (() => { throw new Problem(404, 'There is no such app.'); })();
+const mineOci = (server, vmid) => ocis.find((a) => a.server === server && a.vmid === Number(vmid)) ?? (() => { throw new Problem(404, 'There is no such app.'); })();
 const mineDocker = ({ host, name }) => containers.find((c) => c.host === host && c.name === name) ?? (() => { throw new Problem(404, 'Docker does not have it any more.'); })();
-const updateOci = (id, a, tag) => run('update', id, { name: a.name, vmid: a.vmid }, tag, () => { a.tag = tag; if (a.update === tag) a.update = null; });
+const updateOci = (id, a, tag) => run('update', id, { name: a.name, server: a.server, vmid: a.vmid }, tag, () => { a.tag = tag; if (a.update === tag) a.update = null; });
 function pull() {
-  if (queue.some((q) => q.state === 'running')) {
-    const q = queue.find((one) => one.state === 'running');
-    const op = operations.find((o) => o.id === q.id);
-    if (!op?.outcome) return;
-    q.state = op.outcome;
+  for (const s of pveIds) {
+    const running = queue.find((one) => one.server === s && one.state === 'running');
+    if (running) {
+      const op = operations.find((o) => o.id === running.id);
+      if (!op?.outcome) continue;
+      running.state = op.outcome;
+    }
+    const next = queue.find((one) => one.server === s && one.state === 'waiting');
+    if (!next) continue;
+    next.state = 'running';
+    updateOci(next.id, mineOci(next.server, next.vmid), next.tag);
   }
-  const q = queue.find((one) => one.state === 'waiting');
-  if (!q) return;
-  q.state = 'running';
-  updateOci(q.id, mineOci(q.vmid), q.tag);
 }
 const together = (c) => containers.filter((o) => o.host === c.host && o.project === c.project && (o === c || (c.project === 'immich' && ['immich_server', 'immich_machine_learning'].includes(o.name) && ['immich_server', 'immich_machine_learning'].includes(c.name))));
 const helpers = (c) => containers.filter((o) => o.host === c.host && c.project && o.project === c.project && o.database && !together(c).includes(o));
@@ -242,9 +266,9 @@ const extend = ({ route }) => {
   route('GET', '/api/overview', 'viewer', overview);
   route('GET', '/api/storage', 'viewer', storage);
   route('POST', '/api/storage/measure', 'admin', ({ body }) => {
-    const names = ['pve1', ...hostNames].filter((n) => !body.server || body.server === 'proxmox' && n === 'pve1' || body.server === `docker/${n}`);
+    const names = [...pveIds, ...hostNames].filter((n) => !body.server || (pveIds.includes(n) && body.server === `proxmox/${n}`) || body.server === `docker/${n}`);
     for (const n of names) { measuring.add(n); setTimeout(() => { measuring.delete(n); DAY[n] = 0; }, 6000); }
-    return { measuring: names.map((n) => (n === 'pve1' ? 'proxmox' : `docker/${n}`)) };
+    return { measuring: names.map((n) => (pveIds.includes(n) ? `proxmox/${n}` : `docker/${n}`)) };
   });
   route('GET', '/api/docker/hosts/:host/unused', 'admin', ({ params }) => ({ at: new Date().toISOString(), place: `demo-${params.host}`, ...leftovers(params.host) }));
   route('POST', '/api/docker/hosts/:host/unused/remove', 'admin', async ({ params, body }) => {
@@ -256,26 +280,26 @@ const extend = ({ route }) => {
     mine[body.kind] = mine[body.kind].filter((row) => !chosen.includes(row[key]) || stays.includes(row[key]));
     return { removed: chosen.filter((id) => !stays.includes(id)), failed: stays.map((id) => ({ id, error: 'It is used now, or it is not there any more.' })) };
   });
-  route('GET', '/api/usage', 'viewer', () => ({ sources: [], groups: [...ocis.filter((a) => a.status !== 'stopped').map((a) => ({ name: a.name, kind: 'oci', where: 'pve1', memory: a.memory * MB, single: false, parts: [] })),
+  route('GET', '/api/usage', 'viewer', () => ({ sources: [], groups: [...ocis.filter((a) => a.status !== 'stopped').map((a) => ({ name: a.name, kind: 'oci', where: a.server, memory: a.memory * MB, single: false, parts: [] })),
     ...Object.values(Object.groupBy(containers, (c) => `${c.host}/${c.project ?? c.name}`)).map((list) => ({ name: list[0].project ?? list[0].name, kind: 'docker', where: list[0].host, memory: list.reduce((s, c) => s + c.memory, 0) * MB, single: list.length === 1, parts: list.map((c) => ({ name: c.name, memory: c.memory * MB })) }))].sort((a, b) => b.memory - a.memory) }));
-  route('GET', '/api/server', 'admin', () => ({ name: 'pve1', url: 'https://192.0.2.5:8006', host: '192.0.2.5', port: 22, certificate: 'AB:CD:EF', hostKey: 'SHA256:practice', connected: true, only: null }));
+  route('GET', '/api/servers', 'admin', () => pveServers.map((s) => ({ id: s.id, name: s.name, url: `https://${machines[s.id].ip}:8006`, host: machines[s.id].ip, port: 22, certificate: 'AB:CD:EF', hostKey: 'SHA256:practice', connected: true, only: null })));
   route('GET', '/api/docker/hosts', 'admin', () => hostNames.map((name) => ({ name, address: machines[name].ip, port: 22, hostKey: 'SHA256:practice', from: '192.0.2.6', connected: true, error: null })));
-  route('GET', '/api/operations', 'viewer', () => ({ operations: operations.map(shownOp), sources: { host: null, docker: {} } }));
+  route('GET', '/api/operations', 'viewer', () => ({ operations: operations.map(shownOp), sources: { proxmox: {}, docker: {} } }));
   route('GET', '/api/operations/:id', 'viewer', ({ params }) => operations.find((o) => o.id === params.id) ?? (() => { throw new Problem(404, 'There is no such operation.'); })());
   route('POST', '/api/versions/check', 'admin', async () => { await new Promise((done) => setTimeout(done, 2500)); return { checked: [] }; });
-  route('GET', '/api/candidates', 'admin', () => ({ candidates: [] }));
+  route('GET', '/api/servers/:server/candidates', 'admin', () => ({ candidates: [] }));
   route('GET', '/api/images', 'admin', () => ({ images: [] }));
-  route('GET', '/api/options', 'admin', () => ({ storages: [{ name: 'hdd2', type: 'lvmthin', free: 1.9e12, apps: true, backups: false }, { name: 'pbs', type: 'pbs', free: 9e11, apps: false, backups: true }], bridges: ['vmbr0'], nextVmid: 203, gateway: '192.0.2.1', prefix: 24 }));
-  route('GET', '/api/apps/:vmid', 'viewer', ({ params }) => { const a = mineOci(params.vmid); return { ...appOf(a), mac: 'BC:24:11:00:00:01', bridge: 'vmbr0', gateway: '192.0.2.1', health: { type: 'http', url: `http://${a.ip}:${a.port ?? 80}/` }, ephemeral: [], backup_storage: 'pbs' }; });
-  route('GET', '/api/apps/:vmid/history', 'viewer', ({ params, url }) => { const a = mineOci(params.vmid); return { range: url.searchParams.get('range') || 'day', points: Array.from({ length: 70 }, (_, i) => ({ t: ago((70 - i) * 20), cpu: wave(a.cpu, i), memory: wave(a.memory * MB, i / 6), netIn: 900 * (i % 7), netOut: 300 * (i % 5), disk: a.system[1] * MB })) }; });
-  route('GET', '/api/apps/:vmid/tags', 'admin', ({ params }) => { const a = mineOci(params.vmid); return { tags: [a.update, a.tag].filter(Boolean) }; });
-  route('GET', '/api/apps/:vmid/check', 'admin', async ({ params, url }) => { await new Promise((done) => setTimeout(done, 1800)); const a = mineOci(params.vmid); const tag = url.searchParams.get('tag'); return { vmid: a.vmid, tag, digest: digest(a.name + tag), update: tag !== a.tag, problems: [] }; });
-  route('GET', '/api/apps/:vmid/backups', 'admin', ({ params }) => ({ backups: [1, 2, 3].map((n) => ({ volid: `pbs:backup/ct/${params.vmid}/${ago(n * D1)}`, time: ago(n * D1), tag: mineOci(params.vmid).tag, digest: digest('b' + n) })) }));
-  route('GET', '/api/apps/:vmid/variables', 'admin', () => ({ revision: 'r1', env: { TZ: 'Europe/Paris', PORT: '8080' }, image: ['PORT'] }));
-  route('POST', '/api/apps/:vmid/power', 'admin', ({ params, body }) => { mineOci(params.vmid).status = ['stop', 'shutdown'].includes(body.action) ? 'stopped' : 'running'; publish('overview', overview()); return { ok: true }; });
-  route('POST', '/api/apps/:vmid/variables', 'admin', ({ params, body }) => run('variables', body.id, { name: mineOci(params.vmid).name, vmid: Number(params.vmid) }));
-  route('POST', '/api/apps/:vmid/rollback', 'admin', ({ params, body }) => run('rollback', body.id, { name: mineOci(params.vmid).name, vmid: Number(params.vmid) }));
-  route('POST', '/api/queue', 'admin', ({ body }) => { for (const i of body.items ?? []) queue.push({ id: i.id, vmid: Number(i.vmid), name: mineOci(i.vmid).name, tag: i.tag, state: 'waiting' }); pull(); return { queue }; });
+  route('GET', '/api/servers/:server/options', 'admin', ({ params }) => ({ storages: [{ name: params.server === 'pve2' ? 'nvme1' : 'hdd2', type: 'lvmthin', free: 1.9e12, apps: true, backups: false }, { name: 'pbs', type: 'pbs', free: 9e11, apps: false, backups: true }], bridges: ['vmbr0'], nextVmid: params.server === 'pve2' ? 411 : 203, gateway: '192.0.2.1', prefix: 24 }));
+  route('GET', '/api/servers/:server/apps/:vmid', 'viewer', ({ params }) => { const a = mineOci(params.server, params.vmid); return { ...appOf(a), mac: 'BC:24:11:00:00:01', bridge: 'vmbr0', gateway: '192.0.2.1', health: { type: 'http', url: `http://${a.ip}:${a.port ?? 80}/` }, ephemeral: [], backup_storage: 'pbs' }; });
+  route('GET', '/api/servers/:server/apps/:vmid/history', 'viewer', ({ params, url }) => { const a = mineOci(params.server, params.vmid); return { range: url.searchParams.get('range') || 'day', points: Array.from({ length: 70 }, (_, i) => ({ t: ago((70 - i) * 20), cpu: wave(a.cpu, i), memory: wave(a.memory * MB, i / 6), netIn: 900 * (i % 7), netOut: 300 * (i % 5), disk: a.system[1] * MB })) }; });
+  route('GET', '/api/servers/:server/apps/:vmid/tags', 'admin', ({ params }) => { const a = mineOci(params.server, params.vmid); return { tags: [a.update, a.tag].filter(Boolean) }; });
+  route('GET', '/api/servers/:server/apps/:vmid/check', 'admin', async ({ params, url }) => { await new Promise((done) => setTimeout(done, 1800)); const a = mineOci(params.server, params.vmid); const tag = url.searchParams.get('tag'); return { vmid: a.vmid, tag, digest: digest(a.server + a.name + tag), update: tag !== a.tag, problems: [] }; });
+  route('GET', '/api/servers/:server/apps/:vmid/backups', 'admin', ({ params }) => { const a = mineOci(params.server, params.vmid); return { backups: [1, 2, 3].map((n) => ({ volid: `pbs:backup/ct/${params.vmid}/${ago(n * D1)}`, time: ago(n * D1), tag: a.tag, digest: digest('b' + n) })) }; });
+  route('GET', '/api/servers/:server/apps/:vmid/variables', 'admin', () => ({ revision: 'r1', env: { TZ: 'Europe/Paris', PORT: '8080' }, image: ['PORT'] }));
+  route('POST', '/api/servers/:server/apps/:vmid/power', 'admin', ({ params, body }) => { mineOci(params.server, params.vmid).status = ['stop', 'shutdown'].includes(body.action) ? 'stopped' : 'running'; publish('overview', overview()); return { ok: true }; });
+  route('POST', '/api/servers/:server/apps/:vmid/variables', 'admin', ({ params, body }) => { const a = mineOci(params.server, params.vmid); return run('variables', body.id, { name: a.name, server: a.server, vmid: a.vmid }); });
+  route('POST', '/api/servers/:server/apps/:vmid/rollback', 'admin', ({ params, body }) => { const a = mineOci(params.server, params.vmid); return run('rollback', body.id, { name: a.name, server: a.server, vmid: a.vmid }); });
+  route('POST', '/api/queue', 'admin', ({ body }) => { for (const i of body.items ?? []) { const a = mineOci(i.server, i.vmid); queue.push({ id: i.id, server: a.server, vmid: a.vmid, name: a.name, tag: i.tag, state: 'waiting' }); } pull(); return { queue }; });
   route('DELETE', '/api/queue/:id', 'admin', ({ params }) => { const i = queue.findIndex((q) => q.id === params.id && q.state === 'waiting'); if (i >= 0) queue.splice(i, 1); return { queue }; });
   route('GET', '/api/docker/:host/:name', 'viewer', ({ params }) => { const c = mineDocker(params); return { ...dockerOf(c), uptime: Math.round((Date.now() - started) / 1000) + 500000, asOf: new Date().toISOString(), networks: [{ name: `${c.project ?? 'bridge'}_default`, ip: '172.18.0.4' }], mounts: folders.filter((f) => f.host === c.host && f.users.includes(c.name)).map((f) => ({ type: !f.source.startsWith('/') ? 'volume' : 'bind', source: f.source, target: f.at ?? '/data', readOnly: false })) }; });
   route('GET', '/api/docker/:host/:name/logs', 'admin', () => ({ lines: Array.from({ length: 25 }, (_, i) => ({ t: ago(25 - i), stream: 'stdout', text: `Practice line ${i + 1}` })) }));
@@ -315,7 +339,7 @@ const extend = ({ route }) => {
   });
 };
 
-app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), log: () => {}, extend, server: () => ({ name: 'pve1', connected: true }), docker: () => hostNames.length });
+app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), log: () => {}, extend, servers: () => pveServers.map((s) => ({ id: s.id, name: s.name, connected: true })), docker: () => hostNames.length });
 // Simulate a brief outage during a practice self-update so the restart flow can be tested end-to-end.
 const baseListeners = app.server.listeners('request');
 app.server.removeAllListeners('request');

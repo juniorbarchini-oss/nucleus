@@ -7,9 +7,10 @@ import { Comparison, ImageSearch, MoreOptions, VersionField } from './ImportFiel
 import { Banner } from './Ui.jsx';
 
 // Asks the console what a container is. Only the last question is kept alive.
-function useCandidate(vmid) {
+function useCandidate(server, vmid) {
   const [state, dispatch] = useReducer(reduce, EMPTY);
   const lastRef = useRef({ id: 0, stop: null });
+  const base = `/api/servers/${encodeURIComponent(server)}/candidates/${vmid}`;
 
   const stop = useCallback(() => lastRef.current.stop?.abort(), []);
 
@@ -21,12 +22,12 @@ function useCandidate(vmid) {
     dispatch({ type: 'ask', id, image, tag });
     const query = new URLSearchParams({ ...(image && { image }), ...(image && tag && { tag }) }).toString();
     try {
-      const answer = await api.get(`/api/candidates/${vmid}${query && `?${query}`}`, { signal: control.signal });
+      const answer = await api.get(`${base}${query && `?${query}`}`, { signal: control.signal });
       dispatch({ type: 'answer', id, answer });
     } catch (err) {
       dispatch({ type: 'fail', id, message: err.message });
     }
-  }, [vmid, stop]);
+  }, [base, stop]);
 
   useEffect(() => { ask(); return stop; }, [ask, stop]);
 
@@ -40,14 +41,14 @@ function useCandidate(vmid) {
     searchRef.current = { id, stop: control };
     dispatch({ type: 'find', id });
     try {
-      const answer = await api.get(`/api/candidates/${vmid}/version?${new URLSearchParams({ image: toSearch })}`, { signal: control.signal });
+      const answer = await api.get(`${base}/version?${new URLSearchParams({ image: toSearch })}`, { signal: control.signal });
       if (control.signal.aborted) return;
       dispatch({ type: 'found', id, answer });
       if (answer.tag) ask(toSearch, answer.tag);
     } catch (err) {
       dispatch({ type: 'not-found', id, message: err.message });
     }
-  }, [vmid, toSearch, ask]);
+  }, [base, toSearch, ask]);
   useEffect(() => {
     if (!toSearch) return undefined;
     find();
@@ -67,12 +68,12 @@ function useCandidate(vmid) {
       return;
     }
     try {
-      const answer = await api.get(`/api/candidates/${vmid}/compare?${new URLSearchParams({ image, digest })}`, { signal: control.signal });
+      const answer = await api.get(`${base}/compare?${new URLSearchParams({ image, digest })}`, { signal: control.signal });
       dispatch({ type: 'compared', id, answer });
     } catch (err) {
       dispatch({ type: 'not-compared', id, message: err.message });
     }
-  }, [vmid, image, digest, found]);
+  }, [base, image, digest, found]);
   useEffect(() => {
     if (!digest) return undefined;
     compare();
@@ -83,11 +84,11 @@ function useCandidate(vmid) {
   return { state, dispatch, ask, choose, compare, find };
 }
 
-export function ImportForm({ candidate, storages, saving, error, onCancel, onImport }) {
-  const { state, dispatch, ask, choose, compare, find } = useCandidate(candidate.vmid);
+export function ImportForm({ server, candidate, storages, saving, error, onCancel, onImport }) {
+  const { state, dispatch, ask, choose, compare, find } = useCandidate(server, candidate.vmid);
   const formRef = useRef(null);
   const selectRef = useRef(null);
-  const id = `import-${candidate.vmid}`;
+  const id = `import-${server}-${candidate.vmid}`;
   const { choice, image, tag, answer } = state;
   const findingOut = isFindingOut(state);
   const missing = whatIsMissing(state);

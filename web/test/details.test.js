@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { consoleWsUrl } from '../src/lib/api.js';
 import {
-  OP_STEPS, OUTCOME_TONE, appImageLabel, buildVariableChanges, extractRecoveryCommands, fmtChartLabel, fmtChartTooltipTime, fmtHealth, fmtOpKind, fmtOpOutcome, fmtOpStep, isImageVar, isManageOnly, mergeAppWithOverview, mergeOverview, shouldShowQueue,
+  OP_STEPS, OUTCOME_TONE, appImageLabel, buildVariableChanges, extractRecoveryCommands, fmtChartLabel, fmtChartTooltipTime, fmtHealth, fmtOpKind, fmtOpOutcome, fmtOpStep, isImageVar, isManageOnly, mergeAppWithOverview, mergeOverview, pageOfOp, placeOfOp, shouldShowQueue,
 } from '../src/lib/format.js';
 
 test('shouldShowQueue hides empty or stale queues for unrelated operations', () => {
@@ -134,6 +135,7 @@ test('fmtChartTooltipTime includes date and HH:MM (no seconds) for week/month an
 
 test('mergeAppWithOverview applies live fields from newer overview and preserves static detail fields', () => {
   const detailApp = {
+    server: 'pve1',
     vmid: 9901,
     name: 'demo',
     status: 'running',
@@ -150,13 +152,24 @@ test('mergeAppWithOverview applies live fields from newer overview and preserves
     health: { type: 'running' },
     ephemeral: ['/tmp'],
   };
-  const meta = { proxmoxAsOf: '2026-12-24T03:00:00Z', hostAsOf: '2026-12-24T03:00:00Z' };
+  const meta = { server: 'pve1', proxmoxAsOf: '2026-12-24T03:00:00Z', hostAsOf: '2026-12-24T03:00:00Z' };
   const newerOverview = {
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:05Z', error: null },
-      host: { asOf: '2026-12-24T03:00:06Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:05Z', error: null },
+          host: { asOf: '2026-12-24T03:00:06Z', error: null },
+        },
+      },
     },
     apps: [{
+      server: 'pve2',
+      vmid: 9901,
+      status: 'running',
+      uptime: 999,
+      tag: 'WRONG-SERVER',
+    }, {
+      server: 'pve1',
       vmid: 9901,
       status: 'stopped',
       uptime: 0,
@@ -188,6 +201,7 @@ test('mergeAppWithOverview applies live fields from newer overview and preserves
 
 test('mergeAppWithOverview never lets an older or equal overview overwrite newer detail data', () => {
   const detailApp = {
+    server: 'pve1',
     vmid: 9901,
     status: 'stopped',
     uptime: 0,
@@ -198,14 +212,19 @@ test('mergeAppWithOverview never lets an older or equal overview overwrite newer
     update: null,
     lastBackup: '2026-12-24T03:00:10Z',
   };
-  const meta = { proxmoxAsOf: '2026-12-24T03:00:10Z', hostAsOf: '2026-12-24T03:00:10Z' };
+  const meta = { server: 'pve1', proxmoxAsOf: '2026-12-24T03:00:10Z', hostAsOf: '2026-12-24T03:00:10Z' };
 
   const olderOverview = {
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:05Z', error: null },
-      host: { asOf: '2026-12-24T03:00:05Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:05Z', error: null },
+          host: { asOf: '2026-12-24T03:00:05Z', error: null },
+        },
+      },
     },
     apps: [{
+      server: 'pve1',
       vmid: 9901,
       status: 'running',
       uptime: 999,
@@ -223,8 +242,12 @@ test('mergeAppWithOverview never lets an older or equal overview overwrite newer
   const sameAsBaseline = {
     ...olderOverview,
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:10Z', error: null },
-      host: { asOf: '2026-12-24T03:00:10Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:10Z', error: null },
+          host: { asOf: '2026-12-24T03:00:10Z', error: null },
+        },
+      },
     },
   };
   assert.equal(mergeAppWithOverview(detailApp, meta, sameAsBaseline), detailApp);
@@ -232,19 +255,25 @@ test('mergeAppWithOverview never lets an older or equal overview overwrite newer
 
 test('mergeAppWithOverview handles per-source staleness independently', () => {
   const detailApp = {
+    server: 'pve1',
     vmid: 9901,
     status: 'stopped',
     uptime: 0,
     tag: '1.0',
     lastBackup: '2026-12-23T00:00:00Z',
   };
-  const meta = { proxmoxAsOf: '2026-12-24T03:00:10Z', hostAsOf: '2026-12-24T03:00:10Z' };
+  const meta = { server: 'pve1', proxmoxAsOf: '2026-12-24T03:00:10Z', hostAsOf: '2026-12-24T03:00:10Z' };
   const mixed = {
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:15Z', error: null }, // newer
-      host: { asOf: '2026-12-24T03:00:05Z', error: null }, // older
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:15Z', error: null }, // newer
+          host: { asOf: '2026-12-24T03:00:05Z', error: null }, // older
+        },
+      },
     },
     apps: [{
+      server: 'pve1',
       vmid: 9901,
       status: 'running',
       uptime: 12,
@@ -262,44 +291,115 @@ test('mergeAppWithOverview handles per-source staleness independently', () => {
 
 test('mergeOverview rejects stale overview snapshots and merges newer source fields', () => {
   const current = {
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.2 },
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.2 } }],
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:10Z', error: null },
-      host: { asOf: '2026-12-24T03:00:10Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:10Z', error: null },
+          host: { asOf: '2026-12-24T03:00:10Z', error: null },
+        },
+      },
     },
-    apps: [{ vmid: 9901, status: 'stopped', uptime: 0, tag: '2.0', operation: null }],
+    apps: [{ server: 'pve1', vmid: 9901, status: 'stopped', uptime: 0, tag: '2.0', operation: null }],
     queue: [],
   };
   const allOlder = {
-    server: { name: 'pve1', version: '9.3.1', uptime: 90 },
-    host: { cpu: 0.9 },
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 90, host: { cpu: 0.9 } }],
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:01Z', error: null },
-      host: { asOf: '2026-12-24T03:00:01Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:01Z', error: null },
+          host: { asOf: '2026-12-24T03:00:01Z', error: null },
+        },
+      },
     },
-    apps: [{ vmid: 9901, status: 'running', uptime: 500, tag: '1.0', operation: { id: 'oldop22222' } }],
+    apps: [{ server: 'pve1', vmid: 9901, status: 'running', uptime: 500, tag: '1.0', operation: { id: 'oldop22222' } }],
     queue: [],
   };
   assert.equal(mergeOverview(current, allOlder), current);
 
   const pveNewerHostOlder = {
-    server: { name: 'pve1', version: '9.3.1', uptime: 120 },
-    host: { cpu: 0.1 },
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 120, host: { cpu: 0.1 } }],
     sources: {
-      proxmox: { asOf: '2026-12-24T03:00:15Z', error: null },
-      host: { asOf: '2026-12-24T03:00:05Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T03:00:15Z', error: null },
+          host: { asOf: '2026-12-24T03:00:05Z', error: null },
+        },
+      },
     },
-    apps: [{ vmid: 9901, status: 'running', uptime: 5, tag: '1.0', operation: { id: 'oldop22222' } }],
+    apps: [{ server: 'pve1', vmid: 9901, status: 'running', uptime: 5, tag: '1.0', operation: { id: 'oldop22222' } }],
     queue: [],
   };
   const merged = mergeOverview(current, pveNewerHostOlder);
-  assert.equal(merged.sources.proxmox.asOf, '2026-12-24T03:00:15Z');
-  assert.equal(merged.sources.host.asOf, '2026-12-24T03:00:10Z');
+  assert.equal(merged.sources.proxmox.pve1.proxmox.asOf, '2026-12-24T03:00:15Z');
+  assert.equal(merged.sources.proxmox.pve1.host.asOf, '2026-12-24T03:00:10Z');
   assert.equal(merged.apps[0].status, 'running');
   assert.equal(merged.apps[0].uptime, 5);
   assert.equal(merged.apps[0].tag, '2.0');
   assert.equal(merged.apps[0].operation, null);
+});
+
+test('mergeOverview merges two Proxmox servers independently without mixing same vmid', () => {
+  const prev = {
+    at: '2026-12-24T03:00:10Z',
+    servers: [
+      { id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.1 } },
+      { id: 'pve2', name: 'pve2', version: '9.3.1', uptime: 200, host: { cpu: 0.2 } },
+    ],
+    sources: {
+      proxmox: {
+        pve1: { proxmox: { asOf: '2026-12-24T03:00:10Z', error: null }, host: { asOf: '2026-12-24T03:00:10Z', error: null } },
+        pve2: { proxmox: { asOf: '2026-12-24T03:00:10Z', error: null }, host: { asOf: '2026-12-24T03:00:10Z', error: null } },
+      },
+    },
+    apps: [
+      { server: 'pve1', vmid: 202, name: 'vaultwarden', status: 'running', tag: '1.0' },
+      { server: 'pve2', vmid: 202, name: 'paperless', status: 'running', tag: '2.0' },
+    ],
+    queue: [],
+  };
+  const next = {
+    at: '2026-12-24T03:00:15Z',
+    servers: [
+      { id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 105, host: { cpu: 0.5 } },
+      { id: 'pve2', name: 'pve2', version: '9.3.1', uptime: 195, host: { cpu: 0.9 } },
+    ],
+    sources: {
+      proxmox: {
+        pve1: { proxmox: { asOf: '2026-12-24T03:00:15Z', error: null }, host: { asOf: '2026-12-24T03:00:15Z', error: null } },
+        pve2: { proxmox: { asOf: '2026-12-24T03:00:05Z', error: null }, host: { asOf: '2026-12-24T03:00:05Z', error: null } },
+      },
+    },
+    apps: [
+      { server: 'pve1', vmid: 202, name: 'vaultwarden', status: 'stopped', tag: '1.1' },
+      { server: 'pve2', vmid: 202, name: 'paperless', status: 'stopped', tag: '1.9' },
+    ],
+    queue: [],
+  };
+  const merged = mergeOverview(prev, next);
+  const v = merged.apps.find((a) => a.server === 'pve1' && a.vmid === 202);
+  const p = merged.apps.find((a) => a.server === 'pve2' && a.vmid === 202);
+  assert.equal(v.status, 'stopped');
+  assert.equal(v.tag, '1.1');
+  assert.equal(p.status, 'running');
+  assert.equal(p.tag, '2.0');
+  assert.equal(merged.servers.find((s) => s.id === 'pve1').uptime, 105);
+  assert.equal(merged.servers.find((s) => s.id === 'pve2').uptime, 200);
+});
+
+test('pageOfOp, placeOfOp, and consoleWsUrl scope Proxmox apps by server', () => {
+  assert.equal(pageOfOp({ server: 'pve2', vmid: 202 }), '/servers/proxmox/pve2/apps/202');
+  assert.equal(pageOfOp({ vmid: 202 }), null);
+  assert.equal(placeOfOp({ server: 'pve2', vmid: 202 }), 'pve2 · CT 202');
+  assert.equal(pageOfOp({ app: { host: 'media', name: 'radarr' } }), '/docker/media/radarr');
+  const origLoc = globalThis.location;
+  globalThis.location = { protocol: 'https:', host: 'nucleus.example' };
+  try {
+    assert.equal(consoleWsUrl('pve2', 202), 'wss://nucleus.example/api/servers/pve2/apps/202/console');
+  } finally {
+    globalThis.location = origLoc;
+  }
 });
 
 test('isManageOnly and appImageLabel distinguish unlisted, manage-only, and registry apps', () => {
@@ -396,14 +496,18 @@ test('extractRecoveryCommands stops at first non-command line across engine, cre
 });
 
 test('mergeAppWithOverview propagates live uid changes from newer host source', () => {
-  const detail = { vmid: 9905, uid: 'old-uid', status: 'stopped', backup_storage: 'pbs' };
-  const meta = { proxmoxAsOf: '2026-12-24T10:00:00Z', hostAsOf: '2026-12-24T10:00:00Z' };
+  const detail = { server: 'pve1', vmid: 9905, uid: 'old-uid', status: 'stopped', backup_storage: 'pbs' };
+  const meta = { server: 'pve1', proxmoxAsOf: '2026-12-24T10:00:00Z', hostAsOf: '2026-12-24T10:00:00Z' };
   const ov = {
     sources: {
-      proxmox: { asOf: '2026-12-24T10:00:05Z', error: null },
-      host: { asOf: '2026-12-24T10:00:05Z', error: null },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-24T10:00:05Z', error: null },
+          host: { asOf: '2026-12-24T10:00:05Z', error: null },
+        },
+      },
     },
-    apps: [{ vmid: 9905, uid: 'new-uid', status: 'stopped' }],
+    apps: [{ server: 'pve1', vmid: 9905, uid: 'new-uid', status: 'stopped' }],
   };
   const merged = mergeAppWithOverview(detail, meta, ov);
   assert.equal(merged.uid, 'new-uid');

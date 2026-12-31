@@ -142,13 +142,16 @@ test('activeQueueItems hides only updated and keeps rolled-back, untouched, refu
 test('mergeOverview orders status by overview at and figures by asOf/machineAt in both arrival orders', () => {
   const makeOv = ({ at, pveAsOf, pveErr, pveLate, hostAsOf, hostErr, hostLate, dAsOf, dErr, dLate, mAt, cpu }) => ({
     at,
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.2, cores: 4, memory: { used: 10, total: 100 }, storages: [] },
-    apps: [{ vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, disks: [] }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.2, cores: 4, memory: { used: 10, total: 100 }, storages: [] } }],
+    apps: [{ server: 'pve1', vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, disks: [] }],
     docker: [{ host: 'media', name: 'jellyfin', project: 'media', status: 'running', health: 'healthy', cpu }],
     sources: {
-      proxmox: { asOf: pveAsOf, error: pveErr, late: pveLate },
-      host: { asOf: hostAsOf, error: hostErr, late: hostLate },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: pveAsOf, error: pveErr, late: pveLate },
+          host: { asOf: hostAsOf, error: hostErr, late: hostLate },
+        },
+      },
       docker: {
         media: {
           asOf: dAsOf,
@@ -195,10 +198,10 @@ test('mergeOverview orders status by overview at and figures by asOf/machineAt i
   const m1 = mergeOverview(newerOffline, olderSlow);
   assert.equal(m1.sources.docker.media.late, false);
   assert.equal(m1.sources.docker.media.error, 'down');
-  assert.equal(m1.sources.proxmox.late, false);
-  assert.equal(m1.sources.proxmox.error, 'down');
-  assert.equal(m1.sources.host.late, false);
-  assert.equal(m1.sources.host.error, 'down');
+  assert.equal(m1.sources.proxmox.pve1.proxmox.late, false);
+  assert.equal(m1.sources.proxmox.pve1.proxmox.error, 'down');
+  assert.equal(m1.sources.proxmox.pve1.host.late, false);
+  assert.equal(m1.sources.proxmox.pve1.host.error, 'down');
   assert.equal(m1.sources.docker.media.machineAt, '2026-12-27T11:59:45Z');
   assert.equal(m1.sources.docker.media.machine.cpu, 0.22);
 
@@ -206,10 +209,10 @@ test('mergeOverview orders status by overview at and figures by asOf/machineAt i
   const m2 = mergeOverview(olderSlow, newerOffline);
   assert.equal(m2.sources.docker.media.late, false);
   assert.equal(m2.sources.docker.media.error, 'down');
-  assert.equal(m2.sources.proxmox.late, false);
-  assert.equal(m2.sources.proxmox.error, 'down');
-  assert.equal(m2.sources.host.late, false);
-  assert.equal(m2.sources.host.error, 'down');
+  assert.equal(m2.sources.proxmox.pve1.proxmox.late, false);
+  assert.equal(m2.sources.proxmox.pve1.proxmox.error, 'down');
+  assert.equal(m2.sources.proxmox.pve1.host.late, false);
+  assert.equal(m2.sources.proxmox.pve1.host.error, 'down');
   assert.equal(m2.sources.docker.media.machineAt, '2026-12-27T11:59:45Z');
   assert.equal(m2.sources.docker.media.machine.cpu, 0.22);
 });
@@ -219,23 +222,29 @@ test('mergeOverview keeps newer status/queue even when both asOf regress, and me
   // newer overview (12:01:01) has older asOf (12:00:00) with both errors and new queue.
   const olderGood = {
     at: '2026-12-27T12:00:50Z',
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.3, cores: 4, memory: { used: 30, total: 100 }, storages: [] },
-    apps: [{ vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.3, cores: 4, memory: { used: 30, total: 100 }, storages: [] } }],
+    apps: [{ server: 'pve1', vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] }],
     sources: {
-      proxmox: { asOf: '2026-12-27T12:00:10Z', error: null, late: false },
-      host: { asOf: '2026-12-27T12:00:10Z', error: null, late: false },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-27T12:00:10Z', error: null, late: false },
+          host: { asOf: '2026-12-27T12:00:10Z', error: null, late: false },
+        },
+      },
     },
     queue: [{ id: 'old', state: 'running' }],
   };
   const newerDown = {
     at: '2026-12-27T12:01:01Z',
-    server: { name: 'pve1', version: '9.3.1', uptime: 90 },
-    host: { cpu: 0.1, cores: 4, memory: { used: 10, total: 100 }, storages: [] },
-    apps: [{ vmid: 1, name: 'one', status: 'stopped', listed: true, allowed: true, disks: [] }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 90, host: { cpu: 0.1, cores: 4, memory: { used: 10, total: 100 }, storages: [] } }],
+    apps: [{ server: 'pve1', vmid: 1, name: 'one', status: 'stopped', listed: true, allowed: true, disks: [] }],
     sources: {
-      proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'pve down', late: false },
-      host: { asOf: '2026-12-27T12:00:00Z', error: 'host down', late: false },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'pve down', late: false },
+          host: { asOf: '2026-12-27T12:00:00Z', error: 'host down', late: false },
+        },
+      },
     },
     queue: [{ id: 'new', state: 'refused', error: 'down' }],
   };
@@ -243,41 +252,47 @@ test('mergeOverview keeps newer status/queue even when both asOf regress, and me
   const a2 = mergeOverview(newerDown, olderGood);
   for (const res of [a1, a2]) {
     assert.equal(res.at, '2026-12-27T12:01:01Z');
-    assert.equal(res.sources.proxmox.error, 'pve down');
-    assert.equal(res.sources.proxmox.late, false);
-    assert.equal(res.sources.proxmox.asOf, '2026-12-27T12:00:10Z');
-    assert.equal(res.sources.host.error, 'host down');
-    assert.equal(res.sources.host.late, false);
-    assert.equal(res.sources.host.asOf, '2026-12-27T12:00:10Z');
-    assert.equal(res.host.cpu, 0.3);
+    assert.equal(res.sources.proxmox.pve1.proxmox.error, 'pve down');
+    assert.equal(res.sources.proxmox.pve1.proxmox.late, false);
+    assert.equal(res.sources.proxmox.pve1.proxmox.asOf, '2026-12-27T12:00:10Z');
+    assert.equal(res.sources.proxmox.pve1.host.error, 'host down');
+    assert.equal(res.sources.proxmox.pve1.host.late, false);
+    assert.equal(res.sources.proxmox.pve1.host.asOf, '2026-12-27T12:00:10Z');
+    assert.equal(res.servers[0].host.cpu, 0.3);
     assert.deepEqual(res.queue, [{ id: 'new', state: 'refused', error: 'down' }]);
   }
 
   // Exact repro B: equal asOf with different app membership -> tie-break by newer overview `at`
   const olderSlow = {
     at: '2026-12-27T12:00:50Z',
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.2, cores: 4, memory: { used: 20, total: 100 }, storages: [] },
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.2, cores: 4, memory: { used: 20, total: 100 }, storages: [] } }],
     apps: [
-      { vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] },
-      { vmid: 2, name: 'two', status: 'running', listed: true, allowed: true, disks: [] },
+      { server: 'pve1', vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] },
+      { server: 'pve1', vmid: 2, name: 'two', status: 'running', listed: true, allowed: true, disks: [] },
     ],
     sources: {
-      proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'slow', late: true },
-      host: { asOf: '2026-12-27T12:00:00Z', error: null, late: false },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'slow', late: true },
+          host: { asOf: '2026-12-27T12:00:00Z', error: null, late: false },
+        },
+      },
     },
     queue: [],
   };
   const newerOffline = {
     at: '2026-12-27T12:01:01Z',
-    server: { name: 'pve1', version: '9.3.1', uptime: 100 },
-    host: { cpu: 0.2, cores: 4, memory: { used: 20, total: 100 }, storages: [] },
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.2, cores: 4, memory: { used: 20, total: 100 }, storages: [] } }],
     apps: [
-      { vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] },
+      { server: 'pve1', vmid: 1, name: 'one', status: 'running', listed: true, allowed: true, disks: [] },
     ],
     sources: {
-      proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'down', late: false },
-      host: { asOf: '2026-12-27T12:00:00Z', error: null, late: false },
+      proxmox: {
+        pve1: {
+          proxmox: { asOf: '2026-12-27T12:00:00Z', error: 'down', late: false },
+          host: { asOf: '2026-12-27T12:00:00Z', error: null, late: false },
+        },
+      },
     },
     queue: [],
   };
@@ -285,8 +300,8 @@ test('mergeOverview keeps newer status/queue even when both asOf regress, and me
   const b2 = mergeOverview(newerOffline, olderSlow);
   assert.deepEqual(b1.apps.map((a) => a.vmid), [1]);
   assert.deepEqual(b2.apps.map((a) => a.vmid), [1]);
-  assert.equal(b1.sources.proxmox.error, 'down');
-  assert.equal(b2.sources.proxmox.error, 'down');
+  assert.equal(b1.sources.proxmox.pve1.proxmox.error, 'down');
+  assert.equal(b2.sources.proxmox.pve1.proxmox.error, 'down');
 });
 
 test('effectiveSourceState and nextSlowExpiryMs expire Slow to Offline after 1 minute from asOf', () => {
@@ -303,13 +318,11 @@ test('effectiveSourceState and nextSlowExpiryMs expire Slow to Offline after 1 m
 test('slow, offline, normal, and Proxmox host-only error states are handled distinctly with separate machineAt/storageAt', () => {
   const nowMs = Date.parse('2026-12-27T12:14:30Z');
   const baseOverview = (pveSrc, hostSrc, dockerSrc) => ({
-    server: { name: 'pve1', version: '9.3.1', uptime: 1000 },
-    host: { cpu: 0.25, cores: 8, memory: { used: 20, total: 100 }, storages: [{ name: 'hdd', used: 30, total: 100 }] },
-    apps: [{ vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
+    servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 1000, host: { cpu: 0.25, cores: 8, memory: { used: 20, total: 100 }, storages: [{ name: 'hdd', used: 30, total: 100 }] } }],
+    apps: [{ server: 'pve1', vmid: 101, name: 'vault', status: 'running', listed: true, allowed: true, image: 'x/y', tag: '1', disks: [], update: null }],
     docker: [{ host: 'media', name: 'jellyfin', project: 'media', status: 'running', health: 'healthy', update: null }],
     sources: {
-      proxmox: pveSrc,
-      host: hostSrc,
+      proxmox: { pve1: { proxmox: pveSrc, host: hostSrc } },
       docker: { media: dockerSrc },
     },
   });

@@ -27,7 +27,7 @@ export function StoragePage({
   const isAdmin = user?.role === 'admin';
   const [starting, setStarting] = useState(false);
   const [measureError, setMeasureError] = useState('');
-  const fallbackLabel = id === 'proxmox' ? 'Proxmox' : id.replace(/^docker\//, '');
+  const fallbackLabel = id.startsWith('proxmox/') ? id.slice(8) : id.replace(/^docker\//, '');
 
   const entry = useMemo(() => buildServerEntries(overview, storage).find((e) => e.id === id) || null, [overview, storage, id]);
   const storageServer = entry?.storage || null;
@@ -36,10 +36,10 @@ export function StoragePage({
   const zoomSegs = useMemo(() => {
     if (!storageServer) return [];
     return zoomedAppSegments(storageServer, {
-      ociApps: overview?.apps || [],
+      ociApps: entry?.kind === 'oci' ? (overview?.apps || []).filter((a) => a.server === entry.serverId) : [],
       dockerContainers: (overview?.docker || []).filter((c) => c.host === entry?.name),
     });
-  }, [storageServer, overview, entry?.name]);
+  }, [storageServer, overview, entry?.kind, entry?.serverId, entry?.name]);
   const zoomTotal = zoomSegs.reduce((s, x) => s + x.bytes, 0);
 
   // Stable per-server color map sorted by identity/name (same colors across every page).
@@ -283,7 +283,7 @@ export function StoragePage({
             <div className="disk-grid">
               {totals.disks.map((d) => {
                 const { apps, internals } = appsOnDisk(storageServer, d.id, {
-                  ociApps: overview?.apps || [],
+                  ociApps: entry?.kind === 'oci' ? (overview?.apps || []).filter((a) => a.server === entry.serverId) : [],
                   dockerContainers: (overview?.docker || []).filter((c) => c.host === entry.name),
                 });
                 const driveDesc = (d.drives || [])

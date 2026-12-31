@@ -6,7 +6,7 @@
 // - Shared images and shared data folders (`users.length > 1`) are counted ONCE in every total.
 // - Docker owners always use tagged keys: `stack/<project>` vs `container/<name>`.
 import { DASH, fmtBytes, isNum } from './format.js';
-import { dockerOwnerKey, serverBasePath } from './servers.js';
+import { dockerOwnerKey, ociAppPath, proxmoxIdFromStorageId, serverBasePath } from './servers.js';
 
 export const SHARED_LAYERS_LABEL = 'Shared layers';
 export const UNUSED_IMAGES_LABEL = 'Unused images';
@@ -177,11 +177,13 @@ export function zoomedAppSegments(storageServer, { ociApps = [], dockerContainer
   };
 
   if (storageServer.kind === 'proxmox') {
-    const nameByVmid = new Map(ociApps.map((a) => [Number(a.vmid), a.name]));
+    const serverId = proxmoxIdFromStorageId(storageServer.id);
+    const scoped = serverId ? ociApps.filter((a) => a.server === serverId) : ociApps;
+    const nameByVmid = new Map(scoped.map((a) => [Number(a.vmid), a.name]));
     for (const p of parts) {
       const vmid = p.vmid;
       const label = nameByVmid.get(Number(vmid)) || `CT ${vmid}`;
-      add(`oci/${vmid}`, label, p.bytes, { to: `/apps/${vmid}`, kind: 'oci' });
+      add(`oci/${vmid}`, label, p.bytes, { to: serverId ? ociAppPath(serverId, vmid) : `/apps/${vmid}`, kind: 'oci' });
     }
   } else {
     for (const p of parts) {
@@ -234,12 +236,14 @@ export function appsOnDisk(storageServer, diskId, { ociApps = [], dockerContaine
   };
 
   if (storageServer.kind === 'proxmox') {
-    const nameByVmid = new Map(ociApps.map((a) => [Number(a.vmid), a.name]));
+    const serverId = proxmoxIdFromStorageId(storageServer.id);
+    const scoped = serverId ? ociApps.filter((a) => a.server === serverId) : ociApps;
+    const nameByVmid = new Map(scoped.map((a) => [Number(a.vmid), a.name]));
     for (const p of parts) {
       if (p.same !== undefined && p.same !== null) continue;
       const b = knownBytes(p.bytes);
       const label = nameByVmid.get(Number(p.vmid)) || `CT ${p.vmid}`;
-      addApp(`oci/${p.vmid}`, label, b, `/apps/${p.vmid}`);
+      addApp(`oci/${p.vmid}`, label, b, serverId ? ociAppPath(serverId, p.vmid) : `/apps/${p.vmid}`);
     }
   } else {
     for (const p of parts) {

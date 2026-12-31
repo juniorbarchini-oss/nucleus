@@ -4,6 +4,7 @@ const drive = (name, model, size, ssd) => ({ name, model, size: size * GB, ssd }
 
 export const machines = {
   pve1: { os: 'Proxmox VE 9.3.1', ip: '192.0.2.5', cores: 8, cpu: 0.14, memory: [31850, 67130], days: 42 },
+  pve2: { os: 'Proxmox VE 9.3.1', ip: '192.0.2.8', cores: 6, cpu: 0.11, memory: [18420, 33560], days: 19 },
   media: { os: 'Debian GNU/Linux 13 (trixie)', ip: '192.0.2.20', cores: 6, cpu: 0.19, memory: [4700, 12880], days: 21, layers: 2138, unused: 3117 },
   edge: { os: 'Debian GNU/Linux 13 (trixie)', ip: '192.0.2.6', cores: 4, cpu: 0.06, memory: [2250, 6240], days: 14, layers: 836, unused: 2868 },
   services: { os: 'Debian GNU/Linux 13 (trixie)', ip: '192.0.2.30', cores: 4, cpu: 0.09, memory: [2040, 8590], days: 35, layers: 610, unused: 420 },
@@ -14,6 +15,10 @@ export const disks = {
     { id: 'sdb', names: ['hdd2'], drives: [drive('sdb', 'ST2000NM012B', 2000, false)], total: 2000 * GB, used: 10.2 * GB },
     { id: 'sdc', names: ['ssd2'], drives: [drive('sdc', 'SSD 2.5 480G', 480, true)], total: 480 * GB, used: 72.4 * GB },
     { id: 'sdd', names: ['local', 'local-lvm'], drives: [drive('sdd', 'SSD 2.5 480G', 480, true)], total: 480 * GB, used: 57.3 * GB },
+  ],
+  pve2: [
+    { id: 'nvme0n1', names: ['nvme1'], drives: [drive('nvme0n1', 'NVMe SSD 1TB', 1000, true)], total: 1000 * GB, used: 148 * GB },
+    { id: 'sda', names: ['local', 'local-lvm'], drives: [drive('sda', 'SSD 2.5 480G', 480, true)], total: 480 * GB, used: 42.5 * GB },
   ],
   media: [
     { id: '/dev/sda1', names: ['/'], drives: [drive('sda', 'QEMU HARDDISK', 43, true)], total: 42.1 * GB, used: 25.3 * GB },
@@ -28,12 +33,18 @@ export const disks = {
 
 // system and data: [storage, MB, where the app sees it]
 export const ocis = [
-  { vmid: 202, name: 'vaultwarden', image: 'docker.io/vaultwarden/server', tag: '1.38.0', update: '1.38.2', ip: '192.0.2.12', port: 80, memory: 148, most: 512, cpu: 0.008, system: ['hdd2', 652], data: ['hdd2', 64, '/data'] },
-  { vmid: 905, name: 'pihole2', image: 'docker.io/pihole/pihole', tag: '2026.12.0', ip: '192.0.2.7', port: 80, memory: 92, most: 256, cpu: 0.007, system: ['hdd2', 214], data: ['hdd2', 54, '/etc/pihole'] },
-  { vmid: 304, name: 'router-acs', image: 'ghcr.io/example/router-acs', tag: '0.9.4', ip: '192.0.2.14', port: 8080, memory: 112, most: 256, cpu: 0.011, system: ['hdd2', 127], data: ['hdd2', 83, '/data'] },
-  { vmid: 9902, name: 'oci-lab-new', image: 'docker.io/henrygd/beszel', tag: '0.21.2', ip: '192.0.2.21', port: 8090, memory: 68, most: 256, cpu: 0.004, system: ['hdd2', 125], data: ['hdd2', 73, '/beszel_data'] },
-  { vmid: 131, name: 'tandem', status: 'stopped', image: 'ghcr.io/serversathome/tandem', tag: '0.49.2', ip: '192.0.2.18', port: 8080, memory: 0, most: 256, cpu: 0, system: ['hdd2', 335], data: ['hdd2', 68, '/data'] },
-  { vmid: 9910, name: 'photos-demo', image: 'docker.io/example/photos', tag: '1.0.0', ip: '192.0.2.29', port: 8000, memory: 180, most: 512, cpu: 0.005, system: ['ssd2', 450], data: ['hdd1', 12288, '/photos'] },
+  { server: 'pve1', vmid: 202, name: 'vaultwarden', image: 'docker.io/vaultwarden/server', tag: '1.38.0', update: '1.38.2', ip: '192.0.2.12', port: 80, memory: 148, most: 512, cpu: 0.008, system: ['hdd2', 652], data: ['hdd2', 64, '/data'] },
+  { server: 'pve1', vmid: 905, name: 'pihole2', image: 'docker.io/pihole/pihole', tag: '2026.12.0', ip: '192.0.2.7', port: 80, memory: 92, most: 256, cpu: 0.007, system: ['hdd2', 214], data: ['hdd2', 54, '/etc/pihole'] },
+  { server: 'pve1', vmid: 304, name: 'router-acs', image: 'ghcr.io/example/router-acs', tag: '0.9.4', ip: '192.0.2.14', port: 8080, memory: 112, most: 256, cpu: 0.011, system: ['hdd2', 127], data: ['hdd2', 83, '/data'] },
+  { server: 'pve1', vmid: 9902, name: 'oci-lab-new', image: 'docker.io/henrygd/beszel', tag: '0.21.2', ip: '192.0.2.21', port: 8090, memory: 68, most: 256, cpu: 0.004, system: ['hdd2', 125], data: ['hdd2', 73, '/beszel_data'] },
+  { server: 'pve1', vmid: 131, name: 'tandem', status: 'stopped', image: 'ghcr.io/serversathome/tandem', tag: '0.49.2', ip: '192.0.2.18', port: 8080, memory: 0, most: 256, cpu: 0, system: ['hdd2', 335], data: ['hdd2', 68, '/data'] },
+  { server: 'pve1', vmid: 9910, name: 'photos-demo', image: 'docker.io/example/photos', tag: '1.0.0', ip: '192.0.2.29', port: 8000, memory: 180, most: 512, cpu: 0.005, system: ['ssd2', 450], data: ['hdd1', 12288, '/photos'] },
+];
+
+export const extraOcis = [
+  // Deliberately reuses vmid 202 from pve1 with a different name so collisions are obvious.
+  { server: 'pve2', vmid: 202, name: 'paperless', image: 'ghcr.io/paperless-ngx/paperless-ngx', tag: '2.14.0', update: '2.14.3', ip: '192.0.2.42', port: 8000, memory: 420, most: 1024, cpu: 0.015, system: ['nvme1', 980], data: ['nvme1', 2048, '/usr/src/paperless/data'] },
+  { server: 'pve2', vmid: 410, name: 'gitea', image: 'docker.io/gitea/gitea', tag: '1.23.1', ip: '192.0.2.45', port: 3000, memory: 164, most: 512, cpu: 0.009, system: ['nvme1', 310], data: ['nvme1', 512, '/data'] },
 ];
 
 const on = (host, project, list) => list.map((c) => ({ host, project, ...c }));

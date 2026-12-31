@@ -57,7 +57,7 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
     setProbe(null);
     setBusy(true);
     try {
-      const res = await api.post('/api/server/probe', { url: url.trim(), port: Number(port) });
+      const res = await api.post('/api/servers/probe', { url: url.trim(), port: Number(port) });
       setProbe(res);
       setPort(res.port || 22);
     } catch (err) {
@@ -80,7 +80,7 @@ export function SetupPage({ appState, theme, onToggleTheme, onComplete, onNotify
     }
     setBusy(true);
     try {
-      const res = await api.post('/api/server', {
+      const res = await api.post('/api/servers', {
         url: probe.url,
         port: Number(port),
         certificate: probe.certificate.fingerprint,

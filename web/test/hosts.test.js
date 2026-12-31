@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { byHand, canCheckUpdates, canUpdate, checkOneResult, entriesOf, filterCards, hostCards, totalsOf } from '../src/lib/hosts.js';
 
 const docker = (host, name, more = {}) => ({ kind: 'docker', host, name, project: null, status: 'running', health: null, image: 'docker.io/library/redis', tag: '7', ports: [], memory: { used: 10, total: 100 }, cpu: 0.01, self: false, update: null, operation: null, ...more });
-const oci = (vmid, name, more = {}) => ({ vmid, name, status: 'running', listed: true, allowed: true, image: 'docker.io/a/b', tag: '1', memory: { used: 5, total: 50 }, cpu: 0.02, disks: [], update: null, operation: null, ...more });
+const oci = (vmid, name, more = {}) => ({ server: 'pve1', vmid, name, status: 'running', listed: true, allowed: true, image: 'docker.io/a/b', tag: '1', memory: { used: 5, total: 50 }, cpu: 0.02, disks: [], update: null, operation: null, ...more });
 const machine = { os: 'Debian GNU/Linux 13 (trixie)', uptime: 60, cores: 4, load: [0, 0, 0], cpu: 0.5, memory: { used: 1, total: 4 }, storages: [{ name: '/', used: 10, total: 100 }, { name: '/data', used: 95, total: 100 }] };
 const update = (blocked) => ({ tag: '8', digest: 'sha256:x', ...(blocked === undefined ? {} : { blocked }) });
 const WHY = [{ code: 'database', message: 'It uses a database.' }];
 const picture = (more = {}) => ({
-  server: { name: 'pve1', version: '9.3.1', uptime: 100 }, host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [{ name: 'local', used: 1, total: 10 }] },
+  servers: [{ id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [{ name: 'local', used: 1, total: 10 }] } }],
   apps: [oci(120, 'pihole')], docker: [docker('media', 'jellyfin'), docker('media', 'old', { status: 'stopped' })],
-  sources: { proxmox: { asOf: 'a', error: null }, host: { asOf: 'a', error: null }, docker: { media: { asOf: 'b', error: null, machine }, empty: { asOf: null, error: 'No answer.', machine: null } } }, ...more,
+  sources: { proxmox: { pve1: { proxmox: { asOf: 'a', error: null }, host: { asOf: 'a', error: null } } }, docker: { media: { asOf: 'b', error: null, machine }, empty: { asOf: null, error: 'No answer.', machine: null } } }, ...more,
 });
 
 test('every machine has a card with the same parts, known or not', () => {
@@ -20,7 +20,34 @@ test('every machine has a card with the same parts, known or not', () => {
   assert.deepEqual([cards[2].storage, cards[1].storage, cards[1].memory], [{ used: 105, total: 200 }, { used: null, total: null }, { used: null, total: null }]);
   assert.deepEqual(totalsOf(cards), { containers: 3, running: 2, stopped: 1, updates: 0, hosts: 3, online: 2 });
   assert.deepEqual(hostCards(null), []);
-  assert.deepEqual(hostCards(picture({ server: null, apps: [] })).map((c) => c.name), ['empty', 'media']);
+  assert.deepEqual(hostCards(picture({ servers: [], apps: [] })).map((c) => c.name), ['empty', 'media']);
+});
+
+test('hostCards keeps same vmid on two Proxmox servers completely separate', () => {
+  const cards = hostCards({
+    servers: [
+      { id: 'pve1', name: 'pve1', version: '9.3.1', uptime: 100, host: { cpu: 0.1, cores: 8, memory: { used: 2, total: 8 }, storages: [] } },
+      { id: 'pve2', name: 'pve2', version: '9.3.1', uptime: 100, host: { cpu: 0.2, cores: 6, memory: { used: 3, total: 8 }, storages: [] } },
+    ],
+    apps: [
+      oci(202, 'vaultwarden', { server: 'pve1', update: update() }),
+      oci(202, 'paperless', { server: 'pve2', status: 'stopped' }),
+    ],
+    docker: [],
+    sources: {
+      proxmox: {
+        pve1: { proxmox: { asOf: 'a', error: null }, host: { asOf: 'a', error: null } },
+        pve2: { proxmox: { asOf: 'a', error: null }, host: { asOf: 'a', error: null } },
+      },
+      docker: {},
+    },
+  });
+  assert.deepEqual(cards.map((c) => [c.key, c.rows.map((r) => [r.key, r.name, r.to])]), [
+    ['oci/pve1', [['oci/pve1/202', 'vaultwarden', '/servers/proxmox/pve1/apps/202']]],
+    ['oci/pve2', [['oci/pve2/202', 'paperless', '/servers/proxmox/pve2/apps/202']]],
+  ]);
+  assert.equal(cards[0].updates, 1);
+  assert.equal(cards[1].stopped, 1);
 });
 
 test('an update counts only where it can be done from here', () => {
@@ -81,7 +108,7 @@ test('checkOneResult reports error verbatim, update found, or up to date', () =>
   assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: 'Registry refused (429).' }] }, { update: null }), {
     kind: 'error', message: 'Registry refused (429).',
   });
-  assert.deepEqual(checkOneResult({ checked: [{ vmid: 202, error: null }] }, { update: null, checkError: 'Timeout' }), {
+  assert.deepEqual(checkOneResult({ checked: [{ server: 'pve1', vmid: 202, error: null }] }, { update: null, checkError: 'Timeout' }), {
     kind: 'error', message: 'Timeout',
   });
   assert.deepEqual(checkOneResult({ checked: [{ host: 'media', name: 'radarr', error: null }] }, { update: { tag: '5.22.0' } }), {

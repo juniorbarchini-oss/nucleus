@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { DASH } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
-import { buildServerEntries, resolveAppColor, serverBasePath } from '../lib/servers.js';
+import { buildServerEntries, ociAppPath, ociReviewPath, resolveAppColor, serverBasePath } from '../lib/servers.js';
 import {
   diskLabel,
   dockerContainerStorageBreakdown,
@@ -18,7 +18,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
   const isAdmin = user?.role === 'admin';
   const entry = useMemo(() => buildServerEntries(overview, storage).find((e) => e.id === id) || null, [overview, storage, id]);
   const isOci = entry?.kind === 'oci';
-  const fallbackLabel = id === 'proxmox' ? 'Proxmox' : id.replace(/^docker\//, '');
+  const fallbackLabel = id.startsWith('proxmox/') ? id.slice(8) : id.replace(/^docker\//, '');
 
   // Always call hooks unconditionally before any early returns (prevents React error #310).
   const ociSorted = useMemo(
@@ -87,8 +87,8 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
         </div>
         {isOci && isAdmin && (
           <div className="page-actions">
-            <button type="button" className="btn sm" onClick={() => navigate('/adopt')}><Icon.Adopt /> Import</button>
-            <button type="button" className="btn sm primary" onClick={() => navigate('/new')}><Icon.Plus /> New app</button>
+            <button type="button" className="btn sm" onClick={() => navigate(`/adopt?server=${encodeURIComponent(entry.serverId)}`)}><Icon.Adopt /> Import</button>
+            <button type="button" className="btn sm primary" onClick={() => navigate(`/new?server=${encodeURIComponent(entry.serverId)}`)}><Icon.Plus /> New app</button>
           </div>
         )}
       </div>
@@ -103,8 +103,8 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
           message={isOci ? 'Create a new OCI app from an image or import an existing container.' : 'No containers were reported on this Docker host.'}
           action={isOci && isAdmin && (
             <div className="row" style={{ justifyContent: 'center' }}>
-              <button type="button" className="btn primary" onClick={() => navigate('/new')}>New app</button>
-              <button type="button" className="btn" onClick={() => navigate('/adopt')}>Import existing</button>
+              <button type="button" className="btn primary" onClick={() => navigate(`/new?server=${encodeURIComponent(entry.serverId)}`)}>New app</button>
+              <button type="button" className="btn" onClick={() => navigate(`/adopt?server=${encodeURIComponent(entry.serverId)}`)}>Import existing</button>
             </div>
           )}
         />
@@ -129,7 +129,8 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                     const diskNames = [...new Set([...(br.systemDisks || []), ...(br.dataDisks || [])])]
                       .map((did) => diskLabel(entry.storage?.disks, did))
                       .filter(Boolean);
-                    const to = `/apps/${o.vmid}`;
+                    const to = ociAppPath(entry.serverId, o.vmid);
+                    const reviewTo = ociReviewPath(entry.serverId, o.vmid);
                     const stopped = o.status !== 'running';
                     const updatable = canUpdate(o);
                     return (
@@ -159,7 +160,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                         </td>
                         <td className="r">
                           {updatable && isAdmin ? (
-                            <button type="button" className="btn sm primary" onClick={() => navigate(`/apps/${o.vmid}/review`)}>Update</button>
+                            <button type="button" className="btn sm primary" onClick={() => navigate(reviewTo)}>Update</button>
                           ) : (
                             <a className="btn sm ghost" href={to} onClick={go(to)}>Open</a>
                           )}
