@@ -10,11 +10,10 @@ const ID = 'abcdefghij';
 const NEW = { id: ID, vmid: 9910, name: 'new', image: 'docker.io/x/new', tag: '1', digest: DIGEST, env: { KEY: 'hunter22' } };
 
 // The console connected to a fake Proxmox and a fake host program, through its real first setup.
-async function connected(t, options = {}) {
-  const dir = folder(t);
+async function machine(t, dir, node = 'pve1') {
   const pve = await fakePve(t, dir, {
     'GET /version': { version: '9.3.1' }, 'GET /access/permissions': { '/': { 'VM.Audit': 1 } },
-    'GET /nodes': [{ node: 'pve1' }],
+    'GET /nodes': [{ node }],
     'GET /nodes/localhost/status': { cpu: 0.1, cpuinfo: { cpus: 8 }, loadavg: ['1', '1', '1'], memory: { used: 1, total: 2 }, uptime: 5 },
     'GET /nodes/localhost/storage': [{ storage: 'hdd2', type: 'lvmthin', active: 1, used: 1, total: 10, avail: 9, content: 'rootdir,images' }, { storage: 'pbs', type: 'pbs', active: 1, used: 1, total: 10, avail: 9, content: 'backup' }],
     'GET /nodes/localhost/network': [{ iface: 'vmbr0', cidr: '192.0.2.5/24', gateway: '192.0.2.1' }, { iface: 'vmbr1' }],
@@ -46,19 +45,26 @@ async function connected(t, options = {}) {
       return `${JSON.stringify(answers[verb] ? answers[verb](...args) : { operation: args.at(-1) })}\n`;
     },
   });
+  return { pve, ssh, got, answers, lab, place: { url: pve.url, host: '127.0.0.1', port: ssh.port } };
+}
+async function connected(t, options = {}) {
+  const dir = folder(t);
+  const one = await machine(t, dir);
   const logs = [];
   let console_;
-  const c = await start(t, { dir, log: (l) => logs.push(l), extend: (app_, parts) => { console_ = makeConsole(app_, { ...parts, tick: 20, ...options }); }, server: () => console_?.server() ?? null });
+  const c = await start(t, { dir, log: (l) => logs.push(l), extend: (app_, parts) => { console_ = makeConsole(app_, { ...parts, tick: 20, ...options }); }, servers: () => console_?.servers() ?? [] });
   t.after(() => console_.close());
   const cookie = await c.setup();
   const api = (method, url, body) => c.call(method, url, { body, cookie });
-  const place = { url: pve.url, host: '127.0.0.1', port: ssh.port };
-  return { ...c, api, cookie, pve, ssh, got, logs, answers, place, dir, lab };
+  return { ...c, ...one, api, cookie, logs, dir, console: console_ };
+}
+async function join(c, place, more = {}) {
+  const { body: seen } = await c.api('POST', '/api/servers/probe', place);
+  return c.api('POST', '/api/servers', { ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password', ...more });
 }
 async function withServer(t, options) {
   const c = await connected(t, options);
-  const { body: seen } = await c.api('POST', '/api/server/probe', c.place);
-  const made = await c.api('POST', '/api/server', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
+  const made = await join(c, c.place);
   assert.equal(made.status, 200, made.text);
   c.made = made.body;
   c.got.length = 0;
@@ -67,29 +73,29 @@ async function withServer(t, options) {
 
 test('first setup shows both identities, installs and connects', async (t) => {
   const c = await connected(t);
-  assert.equal((await c.api('GET', '/api/server')).body, null);
+  assert.deepEqual((await c.api('GET', '/api/servers')).body, []);
   assert.equal((await c.api('GET', '/api/overview')).status, 503);
-  const { body: seen } = await c.api('POST', '/api/server/probe', c.place);
+  const { body: seen } = await c.api('POST', '/api/servers/probe', c.place);
   assert.equal(seen.hostKey, c.ssh.fingerprint);
   assert.equal(c.pve.seen.length + c.ssh.state.commands.length, 0);
-  const wrong = await c.api('POST', '/api/server', { ...c.place, certificate: 'AA', hostKey: seen.hostKey, password: 'root-password' });
+  const wrong = await c.api('POST', '/api/servers', { ...c.place, certificate: 'AA', hostKey: seen.hostKey, password: 'root-password' });
   assert.equal(wrong.status, 503);
   assert.equal(c.ssh.state.commands.length, 0); // nothing installed when Proxmox is not the confirmed one
-  const { body } = await c.api('POST', '/api/server', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
-  assert.deepEqual(body, { ok: true, name: 'pve1', warnings: [] });
-  const { body: server, text } = await c.api('GET', '/api/server');
+  const { body } = await c.api('POST', '/api/servers', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
+  assert.deepEqual(body, { ok: true, id: 'pve1', name: 'pve1', warnings: [] });
+  const { body: [server], text } = await c.api('GET', '/api/servers');
   assert.deepEqual([server.name, server.connected, server.only], ['pve1', true, '9900-9999']);
   const state = await c.api('GET', '/api/state');
-  assert.deepEqual([state.body.server, state.body.secure], [{ name: 'pve1', connected: true }, false]);
-  assert.equal((await c.call('GET', '/api/state')).body.server, null);
+  assert.deepEqual([state.body.servers, state.body.secure], [[{ id: 'pve1', name: 'pve1', connected: true }], false]);
+  assert.deepEqual((await c.call('GET', '/api/state')).body.servers, []);
   assert.ok(!/token-secret|PRIVATE|root-password/.test(text + state.text + JSON.stringify(c.logs)));
 });
 
 test('a token that can do too much is reported', async (t) => {
   const c = await connected(t);
   c.pve.answers['GET /access/permissions'] = { '/': { 'VM.Audit': 1, 'VM.Allocate': 1 } };
-  const { body: seen } = await c.api('POST', '/api/server/probe', c.place);
-  const { body } = await c.api('POST', '/api/server', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
+  const { body: seen } = await c.api('POST', '/api/servers/probe', c.place);
+  const { body } = await c.api('POST', '/api/servers', { ...c.place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'root-password' });
   assert.match(body.warnings[0], /VM.Allocate on \//);
 });
 
@@ -97,14 +103,14 @@ test('a viewer looks and changes nothing', async (t) => {
   const c = await withServer(t);
   await c.api('POST', '/api/users', { name: 'eve', password: PASSWORD, role: 'viewer' });
   const cookie = await c.signIn('eve');
-  const open = ['/api/overview', '/api/apps/:vmid', '/api/apps/:vmid/history', '/api/operations', '/api/operations/:id', '/api/live', '/api/usage', '/api/storage', '/api/state', '/api/health', '/api/version', '/api/docker/:host/:name'];
+  const open = ['/api/overview', '/api/servers/:server/apps/:vmid', '/api/servers/:server/apps/:vmid/history', '/api/operations', '/api/operations/:id', '/api/live', '/api/usage', '/api/storage', '/api/state', '/api/health', '/api/version', '/api/docker/:host/:name'];
   for (const r of c.app.routes) {
     if (r.method === 'GET') assert.equal(open.includes(r.path), r.role !== 'admin', r.path);
     else assert.ok(r.role === 'admin' || /^\/api\/(setup|login|logout|account\/)/.test(r.path), r.path);
   }
   assert.equal((await c.call('GET', '/api/overview', { cookie })).status, 200);
-  assert.equal((await c.call('POST', '/api/apps/9901/power', { cookie, body: { action: 'reboot' } })).status, 403);
-  assert.equal((await c.call('GET', '/api/apps/9901/variables', { cookie })).status, 403);
+  assert.equal((await c.call('POST', '/api/servers/pve1/apps/9901/power', { cookie, body: { action: 'reboot' } })).status, 403);
+  assert.equal((await c.call('GET', '/api/servers/pve1/apps/9901/variables', { cookie })).status, 403);
 });
 
 test('the version of the console is for everybody, and only an admin makes it look', async (t) => {
@@ -117,7 +123,7 @@ test('the version of the console is for everybody, and only an admin makes it lo
   assert.deepEqual([first.current, first.latest, first.available, first.everyHours, first.self, asked], ['1.0.0', null, false, 12, null, 0]);
   assert.equal((await c.call('POST', '/api/version/check', { cookie })).status, 403);
   const seen = (await c.api('POST', '/api/version/check')).body;
-  assert.deepEqual([seen.latest, seen.available, seen.notes, seen.program, asked], ['1.0.1', true, 'Fixes', { version: '1.0.0', state: 'current', error: null }, 1]);
+  assert.deepEqual([seen.latest, seen.available, seen.notes, seen.programs, asked], ['1.0.1', true, 'Fixes', { pve1: { version: '1.0.0', state: 'current', error: null } }, 1]);
 });
 
 test('looking only for a new version does not touch the program on the server', async (t) => {
@@ -134,65 +140,65 @@ test('looking only for a new version does not touch the program on the server', 
 
 test('power only for a listed app without an operation', async (t) => {
   const c = await withServer(t);
-  assert.equal((await c.api('POST', '/api/apps/9901/power', { action: 'reboot' })).status, 200);
-  assert.equal((await c.api('POST', '/api/apps/202/power', { action: 'stop' })).status, 409);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' })).status, 200);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/202/power', { action: 'stop' })).status, 409);
   c.answers.apps = () => ({ apps: [{ vmid: 9901, name: 'lab', image: 'x', tag: '1', digest: DIGEST, operation: { id: ID, outcome: null } }] });
-  assert.equal((await c.api('POST', '/api/apps/9901/power', { action: 'reboot' })).status, 409);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' })).status, 409);
   assert.equal(c.pve.seen.filter((r) => r.method === 'POST').length, 1);
 });
 
 test('changes reach the host with the ID of the page and never through a command line', async (t) => {
   const c = await withServer(t);
   const { id, vmid, ...rest } = NEW;
-  assert.deepEqual((await c.api('POST', '/api/apps', NEW)).body, { operation: ID });
+  assert.deepEqual((await c.api('POST', '/api/servers/pve1/apps', NEW)).body, { operation: ID });
   assert.deepEqual(c.got.find(([v]) => v === 'create'), ['create', ['9910', ID], rest]);
   const change = { revision: 'r', set: { A: 'hunter22' }, remove: [] };
-  assert.equal((await c.api('POST', '/api/apps/9901/variables', { id: ID, ...change })).status, 200);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/variables', { id: ID, ...change })).status, 200);
   assert.deepEqual(c.got.find(([v]) => v === 'set-variables'), ['set-variables', ['9901', ID], change]);
-  assert.equal((await c.api('POST', '/api/apps/9901/variables', { ...change })).status, 400);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/variables', { ...change })).status, 400);
   assert.ok(!JSON.stringify([c.logs, c.ssh.state.commands]).includes('hunter22'));
 });
 
 test('going back asks for the name of the app', async (t) => {
   const c = await withServer(t);
   const volid = 'pbs:backup/ct/9901/2026-12-23T21:41:40Z';
-  assert.equal((await c.api('POST', '/api/apps/9901/rollback', { id: ID, volid, confirm: 'yes' })).status, 400);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/rollback', { id: ID, volid, confirm: 'yes' })).status, 400);
   assert.ok(!c.got.some(([v]) => v === 'rollback'));
-  assert.equal((await c.api('POST', '/api/apps/9901/rollback', { id: ID, volid, confirm: 'lab' })).status, 200);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/rollback', { id: ID, volid, confirm: 'lab' })).status, 200);
   assert.deepEqual(c.got.find(([v]) => v === 'rollback')[1], ['9901', volid, ID]);
 });
 
 test('deleting asks for the name of an app that is off', async (t) => {
   const c = await withServer(t);
-  assert.equal((await c.api('POST', '/api/apps/9901/delete', { id: ID, confirm: 'yes' })).status, 400);
-  assert.equal((await c.api('POST', '/api/apps/77777/delete', { id: ID, confirm: 'lab' })).status, 404);
-  assert.match((await c.api('POST', '/api/apps/9901/delete', { id: ID, uid: 'before', confirm: 'lab' })).body.error, /another app/);
-  assert.equal((await c.api('GET', '/api/apps/9901')).body.uid, 'u1');
-  const answer = await c.api('POST', '/api/apps/9901/delete', { id: ID, uid: 'u1', confirm: 'lab' });
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/delete', { id: ID, confirm: 'yes' })).status, 400);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/77777/delete', { id: ID, confirm: 'lab' })).status, 404);
+  assert.match((await c.api('POST', '/api/servers/pve1/apps/9901/delete', { id: ID, uid: 'before', confirm: 'lab' })).body.error, /another app/);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).body.uid, 'u1');
+  const answer = await c.api('POST', '/api/servers/pve1/apps/9901/delete', { id: ID, uid: 'u1', confirm: 'lab' });
   assert.equal(answer.status, 409, 'it is on');
   assert.ok(!c.got.some(([v]) => v === 'delete'));
   c.lab.running = false;
-  assert.equal((await c.api('POST', '/api/apps/9901/delete', { id: ID, uid: 'u1', confirm: 'lab' })).status, 200);
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/delete', { id: ID, uid: 'u1', confirm: 'lab' })).status, 200);
   assert.deepEqual(c.got.find(([v]) => v === 'delete'), ['delete', ['9901', ID], { name: 'lab', uid: 'u1' }]);
 });
 
 test('reading for the forms', async (t) => {
   const c = await withServer(t);
-  assert.deepEqual((await c.api('GET', '/api/options')).body, {
+  assert.deepEqual((await c.api('GET', '/api/servers/pve1/options')).body, {
     storages: [{ name: 'hdd2', type: 'lvmthin', free: 9, apps: true, backups: false }, { name: 'pbs', type: 'pbs', free: 9, apps: false, backups: true }],
     bridges: ['vmbr0', 'vmbr1'], nextVmid: 9902, gateway: '192.0.2.1', prefix: 24,
   });
-  assert.deepEqual((await c.api('GET', '/api/apps/9901/tags')).body, { tags: ['2.0', '1.5', '1.0', '1'] });
-  assert.equal((await c.api('GET', '/api/apps/9901/check?tag=2')).body.update, true);
-  assert.equal((await c.api('GET', '/api/image?image=docker.io%2Fx%2Fnew&tag=1')).status, 200);
-  assert.equal((await c.api('GET', '/api/image?image=a%20b&tag=1')).status, 400);
+  assert.deepEqual((await c.api('GET', '/api/servers/pve1/apps/9901/tags')).body, { tags: ['2.0', '1.5', '1.0', '1'] });
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901/check?tag=2')).body.update, true);
+  assert.equal((await c.api('GET', '/api/servers/pve1/image?image=docker.io%2Fx%2Fnew&tag=1')).status, 200);
+  assert.equal((await c.api('GET', '/api/servers/pve1/image?image=a%20b&tag=1')).status, 400);
   assert.equal((await c.api('GET', `/api/operations/${ID}?from=1`)).body.events.length, 1);
-  assert.equal((await c.api('GET', '/api/apps/9901%2F..%2F202/variables')).status, 400);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901%2F..%2F202/variables')).status, 400);
 });
 
 test('versions are looked up when asked', async (t) => {
   const c = await withServer(t);
-  assert.deepEqual((await c.api('POST', '/api/versions/check', {})).body.checked, [{ vmid: 9901, error: null }]);
+  assert.deepEqual((await c.api('POST', '/api/versions/check', {})).body.checked, [{ server: 'pve1', vmid: 9901, error: null }]);
   assert.equal((await c.api('GET', '/api/overview')).body.apps[0].checkError, null);
 });
 
@@ -212,10 +218,10 @@ test('the live stream sends the picture, and ends with the session', async (t) =
 test('after a restart the connection is still there', async (t) => {
   const c = await withServer(t);
   let again;
-  const second = await start(t, { dir: c.dir, extend: (app, parts) => { again = makeConsole(app, { ...parts, tick: 20 }); }, server: () => again?.server() ?? null });
+  const second = await start(t, { dir: c.dir, extend: (app, parts) => { again = makeConsole(app, { ...parts, tick: 20 }); }, servers: () => again?.servers() ?? [] });
   t.after(() => again.close());
   const cookie = await second.signIn();
-  assert.equal((await second.call('GET', '/api/overview', { cookie })).body.server.name, 'pve1');
+  assert.equal((await second.call('GET', '/api/overview', { cookie })).body.servers[0].name, 'pve1');
 });
 
 test('an app without an image is managed, but never looked up in a registry', async (t) => {
@@ -223,15 +229,15 @@ test('an app without an image is managed, but never looked up in a registry', as
   const { image, tag, digest, ...plain } = c.answers.apps().apps[0];
   c.answers.apps = () => ({ apps: [{ ...plain, image: null, tag: null, digest: null }], only: null });
   const body = { image: null, backup_storage: 'pbs', health: { type: 'running' } };
-  const answer = await c.api('POST', '/api/apps/9901/enroll', body);
+  const answer = await c.api('POST', '/api/servers/pve1/apps/9901/enroll', body);
   assert.equal(answer.status, 200);
   assert.deepEqual([answer.body.listed, answer.body.image, answer.body.update], [true, null, null]);
   assert.deepEqual(c.got.find(([verb]) => verb === 'enroll'), ['enroll', ['9901'], body]);
-  assert.equal((await c.api('GET', '/api/apps/9901/tags')).status, 409);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901/tags')).status, 409);
   assert.deepEqual((await c.api('POST', '/api/versions/check', {})).body, { checked: [] });
   assert.deepEqual(c.got.filter(([verb]) => verb === 'tags' || verb === 'check'), []);
-  assert.equal((await c.api('POST', '/api/apps/9901/power', { action: 'reboot' })).status, 200);
-  const update = { id: ID, vmid: 9901, tag: '2', digest: DIGEST };
+  assert.equal((await c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' })).status, 200);
+  const update = { id: ID, server: 'pve1', vmid: 9901, tag: '2', digest: DIGEST };
   assert.equal((await c.api('POST', '/api/queue', { items: [{ ...update, id: 'bbbbbbbbbb', vmid: 9902 }, update] })).status, 409);
   assert.deepEqual(c.got.filter(([verb]) => verb === 'update'), []); // the good one does not start alone either
 });
@@ -240,26 +246,26 @@ test('listing an app again forgets the update that was found before', async (t) 
   const c = await withServer(t);
   c.answers.tags = () => ({ tags: ['1', '2'] });
   await c.api('POST', '/api/versions/check', {});
-  assert.equal((await c.api('GET', '/api/apps/9901')).body.update.tag, '2');
-  const answer = await c.api('POST', '/api/apps/9901/enroll', {});
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).body.update.tag, '2');
+  const answer = await c.api('POST', '/api/servers/pve1/apps/9901/enroll', {});
   assert.deepEqual([answer.body.update, answer.body.checkedAt], [null, null]);
 });
 
 test('what a container is comes from the host, with the newest versions first', async (t) => {
   const c = await withServer(t, { search: async (q) => [{ name: `docker.io/${q}/app`, description: '', official: false }] });
   c.answers.identify = (vmid, image = null, tag = null) => ({ vmid: Number(vmid), image, tag, tags: ['1.9', 'latest', '1.10'] });
-  assert.deepEqual((await c.api('GET', '/api/candidates/9901')).body, { vmid: 9901, image: null, tag: null, tags: ['1.10', '1.9', 'latest'] });
-  await c.api('GET', '/api/candidates/9901?image=docker.io%2Fx%2Fapp&tag=1.9');
+  assert.deepEqual((await c.api('GET', '/api/servers/pve1/candidates/9901')).body, { vmid: 9901, image: null, tag: null, tags: ['1.10', '1.9', 'latest'] });
+  await c.api('GET', '/api/servers/pve1/candidates/9901?image=docker.io%2Fx%2Fapp&tag=1.9');
   assert.deepEqual(c.got.filter(([v]) => v === 'identify').map(([, args]) => args), [['9901'], ['9901', 'docker.io/x/app', '1.9']]);
-  for (const bad of ['?tag=1', '?image=a%20b', '?image=x/y&tag=-1']) assert.equal((await c.api('GET', `/api/candidates/9901${bad}`)).status, 400, bad);
+  for (const bad of ['?tag=1', '?image=a%20b', '?image=x/y&tag=-1']) assert.equal((await c.api('GET', `/api/servers/pve1/candidates/9901${bad}`)).status, 400, bad);
   c.answers.compare = (vmid, image, digest) => ({ vmid: Number(vmid), image, digest, files: 5, changed: 0, names: [] });
   const digest = `sha256:${'a'.repeat(64)}`;
-  assert.equal((await c.api('GET', `/api/candidates/9901/compare?image=docker.io/x/app&digest=${digest}`)).body.files, 5);
+  assert.equal((await c.api('GET', `/api/servers/pve1/candidates/9901/compare?image=docker.io/x/app&digest=${digest}`)).body.files, 5);
   assert.deepEqual(c.got.find(([v]) => v === 'compare')[1], ['9901', 'docker.io/x/app', digest]);
-  for (const bad of ['', '?image=docker.io/x/app', `?digest=${digest}`, '?image=docker.io/x/app&digest=1.9']) assert.equal((await c.api('GET', `/api/candidates/9901/compare${bad}`)).status, 400, bad);
+  for (const bad of ['', '?image=docker.io/x/app', `?digest=${digest}`, '?image=docker.io/x/app&digest=1.9']) assert.equal((await c.api('GET', `/api/servers/pve1/candidates/9901/compare${bad}`)).status, 400, bad);
   c.answers.find = (vmid, image) => ({ vmid: Number(vmid), image, tag: '1.9' });
-  assert.equal((await c.api('GET', '/api/candidates/9901/version?image=docker.io/x/app')).body.tag, '1.9');
-  assert.equal((await c.api('GET', '/api/candidates/9901/version')).status, 400);
+  assert.equal((await c.api('GET', '/api/servers/pve1/candidates/9901/version?image=docker.io/x/app')).body.tag, '1.9');
+  assert.equal((await c.api('GET', '/api/servers/pve1/candidates/9901/version')).status, 400);
   assert.deepEqual((await c.api('GET', '/api/images?q=%20me%20')).body.images[0].name, 'docker.io/me/app');
   assert.equal((await c.api('GET', '/api/images?q=a')).status, 400);
 });
@@ -274,23 +280,83 @@ test('with the server off, its last picture comes back without waiting for it ea
   const from = Date.now();
   const { body } = await c.api('GET', '/api/overview');
   assert.ok(Date.now() - from < 1500);
-  assert.ok(body.sources.proxmox.error && body.sources.host.error);
+  assert.ok(body.sources.proxmox.pve1.proxmox.error && body.sources.proxmox.pve1.host.error);
   assert.equal(body.apps.length, 1);
 });
 
 test('a server that answers slowly is not shown as disconnected', async (t) => {
   const c = await withServer(t);
-  assert.equal((await c.api('GET', '/api/server')).body.connected, true);
+  assert.equal((await c.api('GET', '/api/servers')).body[0].connected, true);
   const [answer] = c.pve.server.listeners('request');
   c.pve.server.removeAllListeners('request');
   let wait = 60000; // longer than the page waits
   c.pve.server.on('request', (req, res) => { setTimeout(answer, wait, req, res).unref(); });
   await new Promise((done) => setTimeout(done, 4100)); // until the last reading is no longer used
-  assert.equal((await c.api('GET', '/api/server')).body.connected, true);
-  assert.equal((await c.api('GET', '/api/state')).body.server.connected, true, 'both say the same');
+  assert.equal((await c.api('GET', '/api/servers')).body[0].connected, true);
+  assert.equal((await c.api('GET', '/api/state')).body.servers[0].connected, true, 'both say the same');
   wait = 0;
   await c.pve.close();
   await new Promise((done) => setTimeout(done, 300));
-  assert.equal((await c.api('GET', '/api/server')).body.connected, false);
-  assert.equal((await c.api('GET', '/api/state')).body.server.connected, false);
+  assert.equal((await c.api('GET', '/api/servers')).body[0].connected, false);
+  assert.equal((await c.api('GET', '/api/state')).body.servers[0].connected, false);
+});
+
+test('two servers with an app of the same number are never mixed', async (t) => {
+  const c = await withServer(t);
+  const other = await machine(t, folder(t), 'pve2');
+  other.lab.name = 'other';
+  const made = await join(c, other.place);
+  assert.deepEqual(made.body, { ok: true, id: 'pve2', name: 'pve2', warnings: [] });
+  other.got.length = 0;
+  const { body: seen } = await c.api('GET', '/api/overview');
+  assert.deepEqual(seen.servers.map((s) => [s.id, s.host.cores]), [['pve1', 8], ['pve2', 8]]);
+  assert.deepEqual(seen.apps.map((a) => [a.server, a.vmid, a.name]), [['pve1', 9901, 'lab'], ['pve2', 9901, 'other']]);
+
+  assert.equal((await c.api('POST', '/api/servers/pve2/apps/9901/power', { action: 'reboot' })).status, 200);
+  assert.deepEqual([c.pve, other.pve].map((p) => p.seen.filter((r) => r.method === 'POST').length), [0, 1]);
+  assert.equal((await c.api('POST', '/api/servers/pve2/apps/9901/rollback', { id: ID, volid: 'pbs:backup/ct/9901/2026-12-23T21:41:40Z', confirm: 'lab' })).status, 400, 'the name of the other one');
+  assert.equal((await c.api('POST', '/api/servers/pve3/apps/9901/power', { action: 'reboot' })).status, 404);
+
+  // A version found on one says nothing about the other.
+  other.answers.tags = () => ({ tags: ['1', '7'] });
+  assert.deepEqual((await c.api('POST', '/api/versions/check', { server: 'pve2', vmid: 9901 })).body.checked, [{ server: 'pve2', vmid: 9901, error: null }]);
+  assert.deepEqual((await c.api('GET', '/api/overview')).body.apps.map((a) => a.update?.tag ?? null), [null, '7']);
+  assert.equal((await c.api('POST', '/api/versions/check', { vmid: 9901 })).status, 400);
+
+  const second = 'bbbbbbbbbb';
+  await c.api('POST', '/api/queue', { items: [{ id: second, server: 'pve2', vmid: 9901, tag: '7', digest: DIGEST }] });
+  for (let i = 0; i < 200 && !other.got.some(([v]) => v === 'update'); i++) await new Promise((done) => setTimeout(done, 5));
+  assert.deepEqual(other.got.find(([v]) => v === 'update')[1], ['9901', '7', DIGEST, second]);
+  assert.ok(!c.got.some(([v]) => v === 'update'));
+  assert.equal((await c.api('POST', '/api/queue', { items: [{ id: ID, vmid: 9901, tag: '7', digest: DIGEST }] })).status, 400, 'without its server');
+
+  const { body: list } = await c.api('GET', '/api/operations');
+  assert.deepEqual([list.operations.map((o) => o.server).sort(), list.sources], [['pve1', 'pve2'], { proxmox: {}, docker: {} }]);
+  assert.deepEqual((await c.api('GET', '/api/storage')).body.servers.map((s) => s.id), ['proxmox/pve1', 'proxmox/pve2']);
+});
+
+test('one server that is off neither hides nor stops the other', async (t) => {
+  const c = await withServer(t, { docker: { patience: 200 } });
+  const other = await machine(t, folder(t), 'pve2');
+  await join(c, other.place);
+  await c.api('GET', '/api/overview');
+  await c.pve.close();
+  await c.ssh.close();
+  const items = [['aaaaaaaaaa', 'pve1'], ['bbbbbbbbbb', 'pve2']].map(([id, server]) => ({ id, server, vmid: 9901, tag: '2', digest: DIGEST }));
+  assert.equal((await c.api('POST', '/api/queue', { items })).status, 200);
+  for (let i = 0; i < 200 && !other.got.some(([v]) => v === 'update'); i++) await new Promise((done) => setTimeout(done, 5));
+  assert.ok(other.got.some(([v]) => v === 'update'));
+  const { body } = await c.api('GET', '/api/operations');
+  assert.deepEqual([[...new Set(body.operations.map((o) => o.server))], Object.keys(body.sources.proxmox)], [['pve2'], ['pve1']]);
+  assert.deepEqual((await c.api('GET', '/api/state')).body.servers.map((s) => s.id), ['pve1', 'pve2']);
+});
+
+test('a server is not connected twice, and connecting it again keeps its ID', async (t) => {
+  const c = await withServer(t);
+  assert.equal((await join(c, c.place)).status, 409);
+  c.pve.answers['GET /nodes'] = [{ node: 'renamed' }];
+  assert.deepEqual((await join(c, c.place, { id: 'pve1' })).body, { ok: true, id: 'pve1', name: 'renamed', warnings: [] });
+  assert.deepEqual((await c.api('GET', '/api/servers')).body.map((s) => [s.id, s.name]), [['pve1', 'renamed']]);
+  assert.equal((await join(c, c.place, { id: 'nobody' })).status, 404);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 200);
 });

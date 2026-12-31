@@ -35,7 +35,7 @@ export function leftovers({ images, volumes }) {
 
 const counts = (seen) => seen && { images: seen.images, volumes: seen.volumes, bytes: seen.bytes };
 
-// `proxmox()` is {name, place, busy, measure()} or null; `docker()` a list of {name, place, busy, measure()}.
+// `proxmox()` is a list of {id, name, place, busy, measure()}, and `docker()` one of {name, place, busy, measure()}.
 // `place` tells one machine from another with the same name. `names` are its containers now, when known.
 export function makeStorage({ store, proxmox, docker, now = Date.now }) {
   let kept = store.read('storage', {});
@@ -47,8 +47,7 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
   const failed = new Map(); // key -> {at, error}
 
   const servers = () => {
-    const pve = proxmox();
-    return [...(pve ? [{ ...pve, id: 'proxmox', kind: 'proxmox' }] : []), ...docker().map((host) => ({ ...host, id: `docker/${host.name}`, kind: 'docker' }))]
+    return [...proxmox().map((server) => ({ ...server, id: `proxmox/${server.id}`, kind: 'proxmox' })), ...docker().map((host) => ({ ...host, id: `docker/${host.name}`, kind: 'docker' }))]
       .map((server) => ({ ...server, key: `${server.id} ${server.place}` }));
   };
   const last = (server) => (kept[server.id]?.place === server.place ? kept[server.id] : null);
@@ -138,8 +137,8 @@ export function makeStorage({ store, proxmox, docker, now = Date.now }) {
       return (found) => { if (server) publish(server, mine, begun, leftovers(found)); };
     },
     // Something changed there: it is measured in the next round, whatever went wrong before.
-    changed(name) {
-      for (const server of servers().filter((s) => s.id === (name ? `docker/${name}` : 'proxmox'))) {
+    changed(id) {
+      for (const server of servers().filter((s) => s.id === id)) {
         failed.delete(server.key);
         touched.set(server.key, ++turn);
         if (last(server)) last(server).stale = true;

@@ -6,7 +6,7 @@ import { Problem } from './errors.js';
 import { hostAllowed, sameOrigin } from './guard.js';
 import { trusted } from './pve.js';
 
-const PATH = /^\/api\/apps\/([1-9]\d{2,8})\/console$/;
+const PATH = /^\/api\/servers\/([a-z][a-z0-9-]{0,31})\/apps\/([1-9]\d{2,8})\/console$/;
 const MESSAGE = 64 * 1024; // the largest one from the page; Proxmox takes frames up to 128 KiB
 const HIGH = 1 << 20; // bytes waiting for one side before the other is no longer read
 const LOW = 1 << 18;
@@ -63,7 +63,7 @@ async function connect(pve, vmid, isOver) {
   return { up, hello: `${user}:${ticket}\n` };
 }
 
-export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, mayStay = () => true, log, limit = 8, every = {} }) {
+export function attachConsole(server, { auth, allowedHosts, proxmox, log, limit = 8, every = {} }) {
   const wait = { ...EVERY, ...every };
   const wss = new WebSocketServer({ noServer: true, clientTracking: false, maxPayload: MESSAGE, closeTimeout: CLOSING });
   const open = new Set(); // how to end each console
@@ -76,7 +76,7 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
     }
   };
 
-  function bridge(page, req, user, vmid) {
+  function bridge(page, req, user, id, vmid) {
     let up = null;
     let ready = null; // when Proxmox accepted the ticket
     let over = false;
@@ -87,7 +87,7 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
     let last = Buffer.alloc(0); // of the output, which may cut those words anywhere
     const timers = [];
     const repeat = (ms, what) => timers.push(setInterval(what, ms));
-    const note = (what, more) => log({ t: new Date().toISOString(), console: what, vmid, user: user.name, from: req.socket.remoteAddress, ...more });
+    const note = (what, more) => log({ t: new Date().toISOString(), console: what, server: id, vmid, user: user.name, from: req.socket.remoteAddress, ...more });
     const tell = (state, message) => {
       if (page.readyState === WebSocket.OPEN) page.send(JSON.stringify({ state, message }));
     };
@@ -137,7 +137,7 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
     });
     repeat(wait.session, () => {
       if (!isAdmin(req)) end('closed', 'Your session ended. Sign in again.');
-      else if (!mayStay(vmid)) end('closed', 'Nucleus no longer manages this container.');
+      else if (!proxmox(id)?.mayStay(vmid)) end('closed', 'Nucleus no longer manages this container.');
     });
     const deadline = setTimeout(() => end('error', 'Proxmox took too long to open the console.'), wait.connect);
     timers.push(deadline);
@@ -166,9 +166,10 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
 
     (async () => {
       if (open.size > limit) throw new Problem(429, 'There are too many consoles open. Close one first.');
-      const client = pve();
-      if (!client) throw new Problem(503, 'No Proxmox server is connected.');
-      const why = await mayOpen(vmid);
+      const server = proxmox(id);
+      if (!server) throw new Problem(404, 'There is no such server.');
+      const client = server.pve();
+      const why = await server.mayOpen(vmid);
       if (why) throw new Problem(409, why);
       if (over) return;
       const made = await connect(client, vmid, () => over);
@@ -187,7 +188,7 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
   function onUpgrade(req, socket, head) {
     socket.on('error', () => socket.destroy()); // it may be gone before the answer
     if (!hostAllowed(req, allowedHosts)) return refuse(socket, 421);
-    const vmid = PATH.exec(req.url.split('?')[0])?.[1];
+    const [, id, vmid] = PATH.exec(req.url.split('?')[0]) ?? [];
     if (!vmid) return refuse(socket, 404);
     // Browsers always send Origin here, and no other header of ours can be asked for.
     if (!req.headers.origin || !sameOrigin(req)) return refuse(socket, 403);
@@ -199,7 +200,7 @@ export function attachConsole(server, { auth, allowedHosts, pve, mayOpen, maySta
     }
     if (!user) return refuse(socket, 401);
     if (user.role !== 'admin') return refuse(socket, 403);
-    wss.handleUpgrade(req, socket, head, (page) => bridge(page, req, user, Number(vmid)));
+    wss.handleUpgrade(req, socket, head, (page) => bridge(page, req, user, id, Number(vmid)));
   }
   server.on('upgrade', onUpgrade);
 

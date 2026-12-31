@@ -35,7 +35,7 @@ function world() {
   const pve = { get: async (path) => { w.asked.push(path); await wait(path); if (w.pveDown) throw new Problem(503, 'Proxmox does not answer.'); if (!(path in w.answers)) throw new Problem(502, `no ${path}`); return structuredClone(w.answers[path]); } };
   const link = { ask: async (verb) => { w.asked.push(verb); await wait(verb); if (w.refuse?.[verb]) throw new Problem(409, w.refuse[verb]); if (w.hostDown) throw new Problem(503, 'The host does not answer.'); return structuredClone(w.host[verb]); } };
   const versions = { get: () => ({ update: { tag: '1.1', digest: 'sha256:b' }, checkedAt: null, checkError: null }) };
-  w.apps = makeApps({ connection: { pve: () => pve, link: () => link, name: () => 'pve1' }, versions, now: () => w.now, patience: 100 });
+  w.apps = makeApps({ connection: { pve: () => pve, link: () => link, name: () => 'pve1' }, versions, id: 'pve1', now: () => w.now, patience: 100 });
   w.later = (ms) => { w.now += ms; };
   return w;
 }
@@ -47,7 +47,7 @@ test('joins Proxmox, the host program and versions by vmid', async () => {
   assert.deepEqual(o.apps.map((a) => a.vmid), [202, 9901]);
   const { spark, ...lab } = find(o, 9901);
   assert.deepEqual(lab, {
-    kind: 'oci', vmid: 9901, uid: null, name: 'lab', status: 'running', listed: true, allowed: true, ip: '192.0.2.240', url: 'http://192.0.2.240:8090/',
+    kind: 'oci', server: 'pve1', vmid: 9901, uid: null, name: 'lab', status: 'running', listed: true, allowed: true, ip: '192.0.2.240', url: 'http://192.0.2.240:8090/',
     image: 'docker.io/x/lab', tag: '1.0', digest: 'sha256:a', memory: { used: 9, total: 256 }, cpu: 0.003, cores: 1, net: null, uptime: 528,
     disks: [{ key: 'rootfs', path: '/', volume: 'hdd2:x', used: 1, total: 2, backup: true }],
     update: { tag: '1.1', digest: 'sha256:b' }, checkedAt: null, checkError: null, lastBackup: '2026-12-23T21:47:47Z', operation: null,

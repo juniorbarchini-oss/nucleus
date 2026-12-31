@@ -22,7 +22,7 @@ function world(more = {}) {
   };
   w.make = () => makeStorage({
     store: { read: (name, none) => (saved[name] ? JSON.parse(saved[name]) : none), write: (name, value) => { if (w.full) throw new Error('ENOSPC'); saved[name] = JSON.stringify(value); } },
-    proxmox: () => w.place && { name: 'pve1', place: w.place, busy: false, measure: measure('pve1') },
+    proxmox: () => (w.place ? [{ id: 'pve1', name: 'pve1', place: w.place, busy: false, measure: measure('pve1') }] : []),
     docker: () => Object.entries(w.hosts).map(([name, place]) => ({ name, place, names: w.names, busy: w.busy, measure: measure(name) })), now: () => w.time,
   });
   w.storage = w.make();
@@ -43,7 +43,7 @@ test('what the apps take, the rest and what is free add up to the disk', () => {
 test('the first look measures, and the answer is kept for the next time', async () => {
   const w = world();
   const first = w.storage.read();
-  assert.deepEqual(first.servers.map((s) => [s.id, s.name, s.kind, s.at, s.measuring, s.total]), [['proxmox', 'pve1', 'proxmox', null, true, null], ['docker/media', 'media', 'docker', null, true, null]]);
+  assert.deepEqual(first.servers.map((s) => [s.id, s.name, s.kind, s.at, s.measuring, s.total]), [['proxmox/pve1', 'pve1', 'proxmox', null, true, null], ['docker/media', 'media', 'docker', null, true, null]]);
   await w.storage.look();
   assert.deepEqual(w.asked.sort(), ['media', 'pve1'], 'one reading serves everybody');
   const seen = by(w.make().read(), 'docker/media');
@@ -55,14 +55,14 @@ test('it is measured again after six hours, or when something changed there, but
   await w.storage.look();
   await w.storage.look();
   assert.equal(w.asked.length, 2);
-  w.storage.changed('media');
+  w.storage.changed('docker/media');
   w.busy = true;
   await w.storage.look();
   assert.equal(w.asked.length, 2);
   w.busy = false;
   await w.storage.look();
   assert.deepEqual(w.asked.slice(2), ['media']);
-  w.storage.changed();
+  w.storage.changed('proxmox/pve1');
   await w.storage.look();
   assert.deepEqual(w.asked.slice(3), ['pve1']);
   w.time += 6 * 3600000;
@@ -107,7 +107,7 @@ test('one that fails says why, keeps its last figures and does not hide the othe
   w.time += 6 * 3600000;
   await w.storage.look();
   const seen = w.storage.read();
-  assert.deepEqual([by(seen, 'docker/media').error, by(seen, 'docker/media').used, by(seen, 'proxmox').error], ['The host took too long to answer.', 24 * GB, null]);
+  assert.deepEqual([by(seen, 'docker/media').error, by(seen, 'docker/media').used, by(seen, 'proxmox/pve1').error], ['The host took too long to answer.', 24 * GB, null]);
   const count = w.asked.length;
   await w.storage.look();
   assert.equal(w.asked.length, count, 'it is not asked again at once');
@@ -135,7 +135,7 @@ test('nothing is measured beside an operation, whoever asks', async () => {
   const w = world({ busy: true });
   assert.equal(by(w.storage.read(), 'docker/media').measuring, false);
   assert.throws(() => w.storage.start('docker/media'), { status: 409 });
-  assert.deepEqual(w.storage.start().measuring, ['proxmox']);
+  assert.deepEqual(w.storage.start().measuring, ['proxmox/pve1']);
   assert.deepEqual(w.asked, ['pve1']);
 });
 
@@ -143,7 +143,7 @@ test('an answer that is not understood is not kept', async (t) => {
   t.mock.method(console, 'error', () => {});
   const w = world({ answers: { pve1: {}, media: MEDIA } });
   await w.storage.look();
-  assert.deepEqual([by(w.storage.read(), 'proxmox').error, by(w.storage.read(), 'proxmox').at], ['The answer could not be understood or kept. The details are in the console\'s log.', null]);
+  assert.deepEqual([by(w.storage.read(), 'proxmox/pve1').error, by(w.storage.read(), 'proxmox/pve1').at], ['The answer could not be understood or kept. The details are in the console\'s log.', null]);
 });
 
 test('a full disk does not take the console down, and the last figures stay', async (t) => {
@@ -179,18 +179,18 @@ test('what was taken out leaves nothing behind, and a new try forgets the last e
   const w = world();
   await w.storage.look();
   w.hosts = {};
-  w.storage.start('proxmox');
+  w.storage.start('proxmox/pve1');
   await settle();
-  assert.deepEqual(Object.keys(JSON.parse(w.saved.storage)), ['proxmox']);
+  assert.deepEqual(Object.keys(JSON.parse(w.saved.storage)), ['proxmox/pve1']);
   assert.throws(() => w.storage.start('docker/media'), { status: 404 });
   w.answers.pve1 = new Problem(409, 'old');
-  w.storage.start('proxmox');
+  w.storage.start('proxmox/pve1');
   await settle();
-  assert.equal(by(w.storage.read(), 'proxmox').error, 'old');
+  assert.equal(by(w.storage.read(), 'proxmox/pve1').error, 'old');
   w.answers.pve1 = PVE;
-  w.storage.changed(); // the program was installed again
+  w.storage.changed('proxmox/pve1'); // the program was installed again
   await w.storage.look();
-  assert.equal(by(w.storage.read(), 'proxmox').error, null);
+  assert.equal(by(w.storage.read(), 'proxmox/pve1').error, null);
 });
 
 const found = (own) => ({ images: [{ own, keeps: [] }], volumes: [] });
@@ -238,7 +238,7 @@ test('what changed while it was being measured is measured again in the next rou
   w.wait = new Promise((done) => { go = done; });
   w.answers.media = { ...MEDIA, unused: { images: 2, volumes: 0, bytes: 2 } };
   const measuring = w.storage.look();
-  w.storage.changed('media');
+  w.storage.changed('docker/media');
   w.answers.media = { ...MEDIA, unused: { images: 1, volumes: 0, bytes: 1 } };
   w.storage.looking('media')(found(0));
   go();

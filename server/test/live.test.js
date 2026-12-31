@@ -6,7 +6,7 @@ import { makeStore } from '../store.js';
 import { folder } from './helper.js';
 
 const IDS = ['aaaaaaaaaa', 'bbbbbbbbbb', 'cccccccccc'];
-const item = (i, over = {}) => ({ id: IDS[i], vmid: 9901 + i, tag: '2', digest: `sha256:${'a'.repeat(64)}`, ...over });
+const item = (i, over = {}) => ({ id: IDS[i], server: 'pve1', vmid: 9901 + i, tag: '2', digest: `sha256:${'a'.repeat(64)}`, ...over });
 const soon = () => new Promise((done) => setTimeout(done, 5));
 async function until(check) { for (let i = 0; i < 400; i++) { if (check()) return; await soon(); } assert.fail('it never happened'); }
 
@@ -46,7 +46,7 @@ function fakeHost() {
 }
 
 function start(t, h, dir = folder(t)) {
-  const live = makeLive({ connection: { link: () => h.link }, store: makeStore(dir), retry: 5, name: (vmid) => `app-${vmid}` });
+  const live = makeLive({ servers: { ids: () => ['pve1'], link: () => h.link }, store: makeStore(dir), retry: 5, name: (_server, vmid) => `app-${vmid}` });
   t.after(() => live.close());
   return { live, dir };
 }

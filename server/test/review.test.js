@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { makeHostLink, newKey } from '../hostlink.js';
 import { makeLive } from '../live.js';
 import { makeStore } from '../store.js';
-import { firstFree } from '../console.js';
+import { firstFree } from '../proxmox.js';
 import { fakeSsh } from './fakes.js';
 import { folder } from './helper.js';
 
@@ -38,12 +38,13 @@ test('a damaged event is asked for again instead of stopping the console', async
 
 test('work for one server never reaches another', (t) => {
   const store = makeStore(folder(t));
-  const live = makeLive({ connection: { link: () => null }, store, name: String, retry: 5 });
+  const live = makeLive({ servers: { ids: () => ['pve1', 'pve2'], link: () => null }, store, name: String, retry: 5 });
   t.after(() => live.close());
-  live.enqueue([{ id: 'aaaaaaaaaa', vmid: 9901, tag: '2', digest: `sha256:${'a'.repeat(64)}` }]);
-  assert.equal(live.busy(), true);
-  live.forget();
-  assert.deepEqual([live.busy(), live.queue(), store.read('queue')], [false, [], []]);
+  const item = { vmid: 9901, tag: '2', digest: `sha256:${'a'.repeat(64)}` };
+  live.enqueue([{ ...item, id: 'aaaaaaaaaa', server: 'pve1' }, { ...item, id: 'bbbbbbbbbb', server: 'pve2' }]);
+  assert.deepEqual([live.busy('pve1'), live.busy('pve2')], [true, true]);
+  live.forget('pve1');
+  assert.deepEqual([live.busy('pve1'), live.busy('pve2'), live.queue().map((i) => i.server), store.read('queue').length], [false, true, ['pve2'], 1]);
 });
 
 test('an empty list of allowed containers proposes none', () => {

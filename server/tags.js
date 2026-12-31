@@ -34,9 +34,9 @@ function listsOf(link, patience) {
   return { read, list };
 }
 
-// What was read through one server is forgotten with its link.
+// What was read through one server is forgotten with its link, and shared by all who read through it.
+const known = new WeakMap();
 export function makeTags({ link, patience = 5000 }) {
-  const known = new WeakMap();
   function here() {
     const now = link();
     if (!now) throw new Problem(503, 'No Proxmox server is connected.');

@@ -47,7 +47,7 @@ const within = (promise, ms, late) => {
   return Promise.race([promise, over]).finally(() => clearTimeout(timer));
 };
 
-export function makeApps({ connection, versions, now = Date.now, patience = PATIENCE }) {
+export function makeApps({ connection, versions, id = null, now = Date.now, patience = PATIENCE }) {
   // The last good answer of each thing, and when it came.
   const kept = new Map();
   let turn = 0; // what was asked of the server before is of no use after changing it
@@ -155,7 +155,7 @@ export function makeApps({ connection, versions, now = Date.now, patience = PATI
     const candidate = host?.candidates.find((c) => c.vmid === row.vmid);
     const version = mine ? versions.get(row.vmid, mine) : { update: null, checkedAt: null, checkError: null };
     return {
-      kind: 'oci', vmid: row.vmid, uid: mine?.uid ?? null, name: mine?.name || row.name, status: row.status, listed: !!mine, allowed: !!mine || !!candidate?.allowed,
+      kind: 'oci', server: id, vmid: row.vmid, uid: mine?.uid ?? null, name: mine?.name || row.name, status: row.status, listed: !!mine, allowed: !!mine || !!candidate?.allowed,
       ip: row.ip, url: address(mine?.health), image: mine?.image ?? null, tag: mine?.tag ?? null, digest: mine?.digest ?? null,
       memory: { used: number(row.mem), total: number(row.maxmem) }, cpu: number(row.cpu), cores: number(row.cpus), net: row.net, uptime: number(row.uptime),
       spark: row.spark, disks: mine ? host.disks[row.vmid] ?? null : null, ...version,

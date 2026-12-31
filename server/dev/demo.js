@@ -91,13 +91,13 @@ const ssh = await fakeSsh(t, {
 const store = makeStore(path.join(dir, 'data'));
 const auth = makeAuth({ store });
 let parts;
-const app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), server: () => parts.server(), extend: (a, given) => { parts = makeConsole(a, given); } });
-attachConsole(app.server, { auth, pve: parts.connection.pve, mayOpen: parts.mayOpen, mayStay: parts.mayStay, log: () => {} });
+const app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), servers: () => parts.servers(), extend: (a, given) => { parts = makeConsole(a, given); } });
+attachConsole(app.server, { auth, proxmox: parts.proxmox, log: () => {} });
 const place = { url: pve.url, port: ssh.port };
 if (!process.env.FRESH) {
   await auth.setup({ headers: {}, socket: {} }, { setHeader() {} }, { name: 'admin', password: 'demo-password' });
-  const seen = await parts.connection.probe(place);
-  await parts.connection.connect({ ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'demo-root' });
+  const seen = await parts.connections.probe(place);
+  await parts.connect({ ...place, certificate: seen.certificate.fingerprint, hostKey: seen.hostKey, password: 'demo-root' });
 }
 app.server.listen(Number(port), '127.0.0.1', () => console.log(`Demo on http://127.0.0.1:${port} (Proxmox ${pve.url}, SSH ${ssh.port}, root password demo-root)`));
 for (const signal of ['SIGINT', 'SIGTERM']) {

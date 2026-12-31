@@ -1,4 +1,4 @@
-// The Proxmox server: its settings, and the open links to it.
+// The Proxmox servers: their settings, and the open links to each one.
 import { Problem } from './errors.js';
 import { hostKeyOf, install, makeHostLink } from './hostlink.js';
 import { certificateOf, extraPermissions, makePve, parseUrl } from './pve.js';
@@ -14,51 +14,104 @@ function place({ url, host, port = 22 }) {
   return { url: good, host: host ? text(host, 'SSH address') : new URL(good).hostname, port };
 }
 
-export function makeConnection({ store }) {
-  let settings = store.read('server', null);
-  // Versions before 1.0.5 could also read Portainer: its key is not kept.
-  if (store.read('portainer', null)) store.write('portainer', null);
+const ID = /^[a-z][a-z0-9-]{0,31}$/;
+const TAKEN = ['storage', 'apps', 'activity', 'probe']; // words of the addresses
+
+// The ID is made once, from the first name, and stays when the name changes.
+export function newId(name, used) {
+  const plain = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const base = (/^[a-z]/.test(plain) ? plain : `pve-${plain}`).slice(0, 24).replace(/-+$/, '');
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    if (!used.includes(id) && !TAKEN.includes(id)) return id;
+  }
+}
+
+// Versions before 1.1 knew a single server. What was kept about it goes to its ID. The list is
+// written last, so a cut halfway only means doing it again.
+function convert(store) {
+  const old = store.read('server', null);
+  if (old && !store.read('servers', null)) {
+    const id = newId(old.name ?? old.host, []);
+    store.write(`versions-${id}`, store.read('versions', {}));
+    store.write('queue', store.read('queue', []).map((item) => ({ server: id, ...item })));
+    const { proxmox, ...others } = store.read('storage', {});
+    store.write('storage', { ...(proxmox && { [`proxmox/${id}`]: proxmox }), ...others });
+    store.write('servers', [{ id, ...old }]);
+  }
+  if (old) store.write('server', null); // its key is in the list now
+}
+
+function makeConnection(settings) {
   let pve = null;
   let link = null;
-  function open() {
-    pve?.close();
-    link?.close();
-    pve = settings && makePve({ url: settings.url, token: settings.token, fingerprint: settings.certificate });
-    link = settings && makeHostLink({ host: settings.host, port: settings.port, key: settings.key, fingerprint: settings.hostKey });
+  const close = () => { pve?.close(); link?.close(); };
+  function open(next) {
+    close();
+    settings = next;
+    pve = makePve({ url: settings.url, token: settings.token, fingerprint: settings.certificate });
+    link = makeHostLink({ host: settings.host, port: settings.port, key: settings.key, fingerprint: settings.hostKey });
   }
-  open();
-
+  open(settings);
   return {
+    id: settings.id,
     pve: () => pve,
     link: () => link,
-    name: () => settings?.name ?? null,
-    server: () => settings && { name: settings.name, url: settings.url, host: settings.host, port: settings.port, certificate: settings.certificate, hostKey: settings.hostKey },
+    name: () => settings.name,
+    server: () => ({ id: settings.id, name: settings.name, url: settings.url, host: settings.host, port: settings.port, certificate: settings.certificate, hostKey: settings.hostKey }),
+    settings: () => settings,
+    open,
+    close,
+  };
+}
+
+export function makeConnections({ store }) {
+  convert(store);
+  // Versions before 1.0.5 could also read Portainer: its key is not kept.
+  if (store.read('portainer', null)) store.write('portainer', null);
+  const all = new Map(store.read('servers', []).map((settings) => [settings.id, makeConnection(settings)]));
+  const save = (changed) => {
+    const list = [...all.values()].map((c) => c.settings()).filter((s) => s.id !== changed.id);
+    const at = [...all.keys()].indexOf(changed.id);
+    list.splice(at < 0 ? list.length : at, 0, changed);
+    store.write('servers', list);
+  };
+
+  return {
+    list: () => [...all.values()],
+    get: (id) => all.get(id) ?? null,
     async probe(body) {
       const where = place(body);
       const [certificate, hostKey] = await Promise.all([certificateOf(where.url), hostKeyOf(where.host, where.port)]);
       return { ...where, certificate, hostKey };
     },
+    // With the `id` of a server it is connected again; without one, it is a new server.
     async connect(body) {
       const where = place(body);
+      if (body.id !== undefined && !(typeof body.id === 'string' && ID.test(body.id) && all.has(body.id))) throw new Problem(404, 'There is no such server.');
       const password = text(body.password, 'password');
       const [certificate, hostKey] = [text(body.certificate, 'certificate'), text(body.hostKey, 'SSH identity')];
+      const twin = [...all.values()].find((c) => c.id !== body.id && c.settings().hostKey === hostKey);
+      if (twin) throw new Problem(409, `That server is already connected, as ${twin.name()}.`);
       if ((await certificateOf(where.url)).fingerprint !== certificate) throw new Problem(503, 'Proxmox shows a different certificate than the one you confirmed.');
       const made = await install({ host: where.host, port: where.port, password, fingerprint: hostKey });
       const trial = makePve({ url: where.url, token: made.token, fingerprint: certificate });
       try {
         const [nodes, permissions] = await Promise.all([trial.get('/nodes'), trial.get('/access/permissions')]);
-        settings = { ...where, name: nodes.length === 1 ? nodes[0].node : where.host, certificate, hostKey, key: made.key, token: made.token };
-        store.write('server', settings);
-        open();
+        const name = nodes.length === 1 ? nodes[0].node : where.host;
+        const id = body.id ?? newId(name, [...all.keys()]);
+        const settings = { id, ...where, name, certificate, hostKey, key: made.key, token: made.token };
+        save(settings);
+        if (all.has(id)) all.get(id).open(settings);
+        else all.set(id, makeConnection(settings));
         const extra = extraPermissions(permissions);
-        return { ok: true, name: settings.name, warnings: extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [] };
+        return { ok: true, id, name, warnings: extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [] };
       } finally {
         trial.close();
       }
     },
     close() {
-      pve?.close();
-      link?.close();
+      for (const connection of all.values()) connection.close();
     },
   };
 }
