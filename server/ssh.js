@@ -22,7 +22,7 @@ export function connect({ host, port = 22, username = 'root', key, fingerprint, 
     let other = false;
     client.on('ready', () => resolve(client));
     client.on('error', (e) => {
-      if (other) return reject(new Problem(503, 'The host shows a different SSH identity than the one you confirmed. If you reinstalled it, confirm the new one in Settings.'));
+      if (other) return reject(new Problem(503, 'The host shows a different SSH identity than the one you confirmed. If you reinstalled it, remove it in Settings and add it again.'));
       if (e.level === 'client-authentication') return reject(new Problem(503, refused));
       reject(new Problem(503, silent(e)));
     });

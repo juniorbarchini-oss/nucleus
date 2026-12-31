@@ -49,24 +49,30 @@ export function makeHostLink({ retry, patience, tagsPatience = 330000, ...where 
 }
 
 const REFUSED = 'The server does not accept the key. Run the command there first, as root, and try again.';
-// The command's own key is taken out of the file. If it cannot be, it is of no use after its time.
-export const tidy = (blob) => `sh -c 'f=$(readlink -f /root/.ssh/authorized_keys); grep -vF "${blob}" "$f" > "$f.oci-console" && { chmod 600 "$f.oci-console" 2>/dev/null; mv "$f.oci-console" "$f"; }'`;
+// The command's own key is taken out of the file, unless somebody else is writing it just then: every
+// other key must stay. If it cannot be, it is of no use after its time.
+export const tidy = (blob) => `sh -c 'umask 077; f=$(readlink -f /root/.ssh/authorized_keys); d=$(mktemp -d); trap "rm -rf $d" EXIT; for i in 1 2 3 4 5; do cat "$f" > "$d/old" || exit 1; grep -vF "${blob}" "$d/old" > "$d/new"; [ $? -le 1 ] || exit 1; n=$(mktemp "$f.oci-console-XXXXXX") || exit 1; if cat "$d/new" > "$n" && cmp -s "$f" "$d/old"; then mv "$n" "$f" && exit 0; fi; rm -f "$n"; sleep 1; done; exit 1'`;
 
 // What a person runs on the server, once: root lets that key in for a while.
 export const invite = (publicKey, until) => `printf '\\n%s\\n' 'restrict,expiry-time="${until.toISOString().replace(/[-:T]/g, '').slice(0, 12)}Z" ${publicKey}' >> /root/.ssh/authorized_keys`;
 
-// Uses that key once, to install the program and another key that can only talk to it.
-export async function install({ host, port, key, publicKey, fingerprint, onStep = () => {} }) {
+// Uses that key once, to install the program and another key that can only talk to it. The server may
+// have replaced earlier ones, so `onMade` gets the new ones at once, whatever happens later.
+export async function install({ host, port, key, publicKey, fingerprint, onStep = () => {}, onIn = () => {}, onMade = () => {} }) {
   onStep('Connecting to the host');
   const client = await connect({ host, port, key, fingerprint, refused: REFUSED }).catch((e) => { throw e.message === REFUSED ? new Problem(409, REFUSED) : e; });
+  onIn();
+  let made = null;
+  let tidied = false;
   try {
     const pair = newKey();
     onStep('Installing the program');
     const { stdout: archive } = await promisify(execFile)('tar', ['-C', PROGRAM, '--exclude=__pycache__', '--exclude=tests', '-czf', '-', '.'], { encoding: 'buffer', maxBuffer: LIMIT });
     const script = `set -e; d=$(mktemp -d); trap "rm -rf $d" EXIT; tar -xzf - -C "$d"; bash "$d/install.sh" --token --key "${pair.public}"`;
-    const { code, out } = await execute(client, `sh -c '${script}'`, archive);
+    const { code, out } = await execute(client, `sh -c '${script}'`, archive, { patience: 300000, onLate: () => client.end() });
     const token = /^\{"token": "([^"]+)"\}$/m.exec(out)?.[1];
     if (code !== 0 || !token) throw new Problem(502, `The host could not install the program: ${out.replace(/^\{"token".*$/m, '').trim().slice(-600) || `code ${code}`}`);
+    onMade({ key: pair.private, token });
     onStep('Checking the new key');
     const link = makeHostLink({ host, port, key: pair.private, fingerprint });
     try {
@@ -74,10 +80,11 @@ export async function install({ host, port, key, publicKey, fingerprint, onStep 
     } finally {
       link.close();
     }
-    await execute(client, tidy(publicKey.split(' ')[1])).catch(() => {});
-    onStep('Ready');
-    return { key: pair.private, token };
+    made = { key: pair.private, token };
   } finally {
+    tidied = await execute(client, tidy(publicKey.split(' ')[1]), undefined, { patience: 20000, onLate: () => client.end() }).then(({ code }) => code === 0, () => false);
     client.end();
   }
+  onStep('Ready');
+  return { ...made, tidied };
 }
