@@ -7,7 +7,7 @@ import signal
 import sys
 import time
 
-from . import VERSION, access, compare, engine, identify, image, listing, ops, runner, storage, upgrade
+from . import VERSION, access, compare, debian, engine, identify, image, listing, ops, runner, storage, upgrade
 from .check import _size as size_of
 from .check import preflight
 from .host import ASK, Host, NotListed
@@ -48,6 +48,11 @@ VERBS = {
     "enroll": ([VMID], [], True),
     "unlist": ([VMID], [], True),
     "terminal": ([VMID], [], True),
+    "systems": ([], [], True),
+    "system-look": ([VMID], ["fresh"], True),
+    "system-update": ([VMID, OPERATION], [], True),
+    "system-status": ([VMID, OPERATION, NUMBER], [], True),
+    "system-restart": ([VMID], [], True),
     "version": ([], [], True),
     "upgrade": ([upgrade.PATTERN], [], True),
     "leave": ([], [], True),
@@ -374,6 +379,27 @@ def terminal(host, vmid):
     say({"vmid": int(vmid), "shell": True})
 
 
+def systems(host):
+    say({"systems": debian.systems(host)})
+
+
+def system_look(host, vmid, fresh=None):
+    say({"text": debian.look(host, vmid, bool(fresh))})
+
+
+def system_update(host, vmid, op_id):
+    say({"snapshot": debian.update(host, vmid, op_id)})
+
+
+def system_status(host, vmid, op_id, start):
+    say({"text": debian.status(host, vmid, op_id, start)})
+
+
+def system_restart(host, vmid):
+    debian.restart(host, vmid)
+    say({"vmid": int(vmid), "restarted": True})
+
+
 def version(_host):
     say({"version": VERSION})
 
@@ -437,7 +463,8 @@ def main(args=None, host=None):
              "enroll": enroll, "unlist": unlist, "terminal": terminal, "adopt": adopt, "resolve": resolve, "finish": finish, "backups": backups, "rollback": rollback,
              "variables": variables, "set-variables": set_variables, "create": create, "delete": delete, "tags": tags,
              "inspect": inspect, "disks": disks, "storage": storages, "status": status, "token": token, "latest": latest,
-             "operations": operations, "events": events, "version": version, "upgrade": renew, "leave": leave}[verb](host, *values)
+             "operations": operations, "events": events, "systems": systems, "system-look": system_look,
+             "system-update": system_update, "system-status": system_status, "system-restart": system_restart, "version": version, "upgrade": renew, "leave": leave}[verb](host, *values)
         return 0
     except Usage:
         say({"error": f"Unknown request. Commands: {', '.join(VERBS)}."})

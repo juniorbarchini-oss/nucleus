@@ -71,7 +71,7 @@ fi
 new=$(dirname "$lib")/new
 rm -rf "$new" "$lib.new" "$lib.old"
 install -d -m 755 "$new/oci_console"
-install -m 644 "$here"/oci_console/*.py "$new/oci_console/"
+install -m 644 "$here"/oci_console/*.py "$here"/oci_console/*.sh "$new/oci_console/"
 python3 -I -B - "$new" >/dev/null <<'PY' || { rm -rf "$new"; echo "The new program does not start here. Nothing was changed." >&2; exit 1; }
 import sys
 sys.path.insert(0, sys.argv[1])

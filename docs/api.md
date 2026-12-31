@@ -146,6 +146,31 @@ Each one starts an operation and answers `{operation}`, its ID. The page makes t
 
 `health` is `{type: "http", url, expect?}`, `{type: "tcp", host, port}` or `{type: "running"}`, and must ask the app's own address.
 
+## Debian systems
+
+The Docker hosts themselves (`docker.<host>`) and the Proxmox containers with a whole Debian inside (`lxc.<server>.<vmid>`): what no image updates. New containers appear by themselves. The lists of packages are read twice a day, and nothing is installed unless a person asks.
+
+`System`: `{id, name, host?, server?, vmid?, running, os, waiting, security, broken, restart, error, checkedAt, triedAt, foundAt, operation}`
+
+- `host` for a Docker host; `server` and `vmid` for a container.
+- `waiting`: updates to install, of which `security` are of security. `checkedAt` is `undefined` until the first check that worked; `error` says why the last one did not.
+- `restart`: `null`, or `{kernel, programs: [name], asked}` while a restart is pending: the new kernel that waits, the programs that still run with replaced files, and whether Debian itself asks for it. It stays until the system restarts.
+- `broken`: an installation was left halfway. Updating again finishes it.
+- `operation`: the update or restart that is running, or `null`.
+
+| Request | Answer |
+|---|---|
+| `GET /api/systems` | `{systems: [System]}`, also as `systems` in the overview |
+| `GET /api/systems/:system` | The same system plus `updates: [{name, from, to, security}]`, security first. `from` is `null` for a package that comes new |
+| `POST /api/systems/check` `{}` or `{system}` *admin* | Looks now: `{systems}` |
+| `POST /api/systems/:system/update` `{id}` *admin* | `{operation}`. Installs everything that waits. A container gets a snapshot first, `nucleus-<id>`, which goes away after three days or with the next update |
+| `POST /api/systems/:system/restart` `{id, confirm}` *admin* | `{operation}`. `confirm` is its name, typed. On a Docker host, all its containers stop meanwhile; if the console is one of them, it comes back and goes on |
+| `GET /api/notifications` *admin* | `{discord: true \| false}` |
+| `POST /api/notifications` `{discord}` *admin* | The address of a Discord webhook. A message is sent to try it before it is saved, and it is never shown again |
+| `POST /api/notifications/test` · `DELETE /api/notifications` *admin* | `{ok}` · `{discord: false}` |
+
+Discord gets one message when new security updates appear in a system, and one when a new container is found.
+
 ## Operations
 
 `GET /api/operations` → `{operations: [Operation], sources: {proxmox: {<server>: error}, docker: {<host>: error}}}`, newest first; a source that does not answer is named there and the others still come. `GET /api/operations/:id?from=1` → `Operation` plus `events`.
@@ -161,6 +186,8 @@ Each one starts an operation and answers `{operation}`, its ID. The page makes t
 | `delete` | check backup destroy cleanup | `deleted` |
 | `docker-update` | checking pulling stopping saving saved writing starting testing tidying | `updated` |
 | `docker-rollback` | checking pulling stopping saving saved writing restoring starting testing tidying | `restored` |
+| `system-update` | install | `updated`, or `failed` |
+| `system-restart` | restart | `restarted`, or `failed` |
 
 An operation of Docker has no `server`, `vmid: null`, `app: {host, name}`, `from` (the version before), `containers` (all it touches) and `kept`. A return shows `undoing` and `undo-restoring`. Everything it did stays on the host, in `/var/backups/oci-console/<id>/`.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Nucleus also looks after the Debian systems that no image updates: your Docker hosts and the Proxmox containers with a whole Debian inside. It shows what is waiting, with the security updates in red, and installs it when you say so, with the log on screen.
+- A container gets a snapshot before its updates.
+- A system that needs a restart says so until it is restarted, and there is a button for it.
+- New containers with Debian are found by themselves.
+- Settings has a place for a Discord webhook: you are told about new security updates, once.
+
 ## 1.2.0
 
 - **Add server**, in Settings, connects another Proxmox server. You confirm its identity and paste one command there. That key works for 20 minutes and is taken out as soon as the program is installed.
