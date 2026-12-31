@@ -702,3 +702,79 @@ table.data th.chk, table.data td.chk { width: 36px; padding-right: 10px; }
     padding: 6px 12px;
   }
 }
+
+/* ---------- Debian systems ---------- */
+.sys-sec {
+  color: var(--bad);
+  font-weight: 700;
+}
+.sys-warn-text {
+  color: var(--warn);
+  font-weight: 600;
+}
+.sys-counts {
+  white-space: nowrap;
+}
+.sys-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+}
+.home-sys-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.sys-host-card .panel-head {
+  margin-bottom: 10px;
+}
+.sys-host-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.sys-host-counts {
+  font-size: 15px;
+  font-weight: 600;
+}
+.sys-restart-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.sys-restart-list li + li {
+  margin-top: 3px;
+}
+.sys-fact-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sys-fact-time {
+  font-size: 14px !important;
+  line-height: 1.35;
+}
+.sys-pkg-table td:first-child {
+  overflow-wrap: anywhere;
+}
+.mb-12 {
+  margin-bottom: 12px;
+}
+.mt-4 {
+  margin-top: 4px;
+}
+@media (max-width: 640px) {
+  .sys-counts {
+    white-space: normal;
+  }
+  .sys-host-counts {
+    font-size: 14px;
+  }
+}

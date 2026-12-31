@@ -1,4 +1,5 @@
 import { APP_NAME } from './brand.js';
+import { systemOpFromId, systemPath } from './systems.js';
 
 // Safe formatting helpers. null/undefined/NaN always render as "—", never 0.
 
@@ -166,6 +167,8 @@ export const OP_STEPS = {
   delete: ['check', 'backup', 'destroy', 'cleanup'],
   'docker-update': ['checking', 'pulling', 'stopping', 'saving', 'saved', 'writing', 'starting', 'testing', 'tidying'],
   'docker-rollback': ['checking', 'pulling', 'stopping', 'saving', 'saved', 'writing', 'restoring', 'starting', 'testing', 'tidying'],
+  'system-update': ['install'],
+  'system-restart': ['restart'],
 };
 
 export const DOWNTIME_STEPS = new Set([
@@ -176,21 +179,36 @@ export const DOWNTIME_STEPS = new Set([
 export const RETURN_STEPS = ['rollback', 'remove', 'undoing', 'undo-restoring'];
 
 // Where an operation happens, in words and as a page.
-export const placeOfOp = (op) => (op.app ? `${op.app.host}${op.app.name ? ` / ${op.app.name}` : ''}` : `${op.server ? `${op.server} · ` : ''}CT ${op.vmid}`);
+export const placeOfOp = (op) => (
+  op.system
+    ? systemOpFromId(op.system)
+    : op.app
+      ? `${op.app.host}${op.app.name ? ` / ${op.app.name}` : ''}`
+      : `${op.server ? `${op.server} · ` : ''}CT ${op.vmid}`
+);
 export const pageOfOp = (op) => (
-  op.app
-    ? (op.app.name ? `/docker/${encodeURIComponent(op.app.host)}/${encodeURIComponent(op.app.name)}` : null)
-    : (op.server ? `/servers/proxmox/${encodeURIComponent(op.server)}/apps/${encodeURIComponent(op.vmid)}` : null)
+  op.system
+    ? systemPath(op.system)
+    : op.app
+      ? (op.app.name ? `/docker/${encodeURIComponent(op.app.host)}/${encodeURIComponent(op.app.name)}` : null)
+      : (op.server ? `/servers/proxmox/${encodeURIComponent(op.server)}/apps/${encodeURIComponent(op.vmid)}` : null)
 );
 
 // Seconds without the app, or null if it was never off. It may go off twice, when a version is undone.
 export function offlineTime(op, events, now) {
+  if (op.kind === 'system-update') return { offline: false, seconds: null };
   let since = null;
   let total = null;
   for (const e of events) {
     const t = Date.parse(e.t);
     if (Number.isNaN(t)) continue;
-    const off = e.kind !== 'end' && (op.app ? DOWNTIME_STEPS.has(e.step) : DOWNTIME_STEPS.has(e.step) && e.step !== 'start');
+    const off = e.kind !== 'end' && (
+      op.kind === 'system-restart'
+        ? e.step === 'restart'
+        : op.app
+          ? DOWNTIME_STEPS.has(e.step)
+          : DOWNTIME_STEPS.has(e.step) && e.step !== 'start'
+    );
     if (off && since === null) since = t;
     if (!off && since !== null) { total = (total ?? 0) + t - since; since = null; }
   }
@@ -202,6 +220,7 @@ export function offlineTime(op, events, now) {
 
 export const OUTCOME_TONE = {
   updated: 'good',
+  restarted: 'good',
   restored: 'good',
   changed: 'good',
   created: 'good',
@@ -210,6 +229,7 @@ export const OUTCOME_TONE = {
   'rolled-back': 'warn',
   reverted: 'warn',
   removed: 'warn',
+  failed: 'bad',
   'needs-attention': 'bad',
   refused: 'bad',
   skipped: 'info',
@@ -220,6 +240,8 @@ export const OP_KIND_LABEL = {
   rollback: 'Rollback',
   'docker-update': 'Update',
   'docker-rollback': 'Rollback',
+  'system-update': 'System update',
+  'system-restart': 'Restart',
   variables: 'Variables',
   create: 'Create',
   delete: 'Delete',
@@ -227,6 +249,7 @@ export const OP_KIND_LABEL = {
 
 export const OP_OUTCOME_LABEL = {
   updated: 'Updated',
+  restarted: 'Restarted',
   restored: 'Restored',
   changed: 'Changed',
   created: 'Created',
@@ -235,6 +258,7 @@ export const OP_OUTCOME_LABEL = {
   'rolled-back': 'Rolled back',
   reverted: 'Reverted',
   removed: 'Removed',
+  failed: 'Failed',
   'needs-attention': 'Needs attention',
   refused: 'Refused',
   skipped: 'Skipped',
@@ -248,6 +272,12 @@ const DOCKER_STEPS = {
 export const OP_STEP_LABEL = {
   'docker-update': DOCKER_STEPS,
   'docker-rollback': DOCKER_STEPS,
+  'system-update': {
+    install: 'Install updates',
+  },
+  'system-restart': {
+    restart: 'Restart system',
+  },
   delete: {
     check: 'Check container & backup storage',
     backup: 'Protected backup of all disks',
@@ -424,21 +454,26 @@ export function mergeOverview(prev, next) {
   if (!prev) return next;
   // Status (error/late) and host membership follow overview `at`; figures follow each source's `asOf` (and `machineAt`).
   const ovOlder = isSourceOlder(next.at, prev.at);
+  const systemsOut = (ovOlder ? prev.systems : next.systems) ?? (ovOlder ? next.systems : prev.systems);
   const base = mergeProxmox(prev, next, ovOlder);
   const [before, after] = [prev.sources?.docker, next.sources?.docker];
   if (!after) {
-    if (!before) return base;
+    if (!before) {
+      if (systemsOut === undefined || base === prev || base.systems === systemsOut) return base;
+      return { ...base, systems: systemsOut };
+    }
     return {
       ...base,
       ...(ovOlder && prev.at !== undefined ? { at: prev.at } : next.at !== undefined ? { at: next.at } : {}),
       docker: prev.docker || [],
+      ...(systemsOut !== undefined ? { systems: systemsOut } : {}),
       sources: { ...base.sources, docker: before },
     };
   }
   const hosts = Object.keys(ovOlder && before ? before : after);
   const mergedDockerSources = {};
   const mergedDockerApps = [];
-  let dockerChanged = base !== next || ovOlder;
+  let dockerChanged = base !== next || ovOlder || systemsOut !== next.systems;
   for (const host of hosts) {
     const prevSrc = before?.[host];
     const nextSrc = after?.[host];
@@ -458,6 +493,7 @@ export function mergeOverview(prev, next) {
   const out = {
     ...base,
     docker: mergedDockerApps,
+    ...(systemsOut !== undefined ? { systems: systemsOut } : {}),
     sources: { ...base.sources, docker: mergedDockerSources },
   };
   const chosenAt = ovOlder ? prev.at : next.at;

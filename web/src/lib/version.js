@@ -269,16 +269,22 @@ export function updatesEmptyCopy(panel, isAdmin = false) {
 }
 
 // What to say after "Check all". Each argument is a result of Promise.allSettled.
-export function checkAllSummary(apps, own) {
+export function checkAllSummary(apps, own, systems = null) {
   const failed = apps.status === 'rejected';
   const warnings = failed ? 0 : (apps.value?.checked || []).filter((c) => c.error).length;
   const version = own.status === 'fulfilled' ? own.value : null;
   const ownFailed = !version || Boolean(version.error);
+  const sysFailed = systems !== null && systems.status === 'rejected';
+  const sysWarnings = systems !== null && systems.status === 'fulfilled'
+    ? (systems.value?.systems || []).filter((s) => s?.error).length
+    : 0;
+  const totalWarnings = warnings + sysWarnings;
   const said = [];
   if (failed) said.push(`The apps could not be checked: ${apps.reason?.message || 'unknown error'}`);
-  else if (warnings) said.push(`Checked with ${warnings} warning(s).`);
+  else if (totalWarnings) said.push(`Checked with ${totalWarnings} warning(s).`);
   else said.push(ownFailed ? 'Checked all servers for updates.' : `Checked all servers and ${APP_NAME} for updates.`);
   if (ownFailed) said.push(`${APP_NAME} itself could not be checked.`);
   else if (version.available && version.latest) said.push(`${APP_NAME} ${version.latest} is available.`);
-  return { text: said.join(' '), tone: failed ? 'bad' : warnings || ownFailed ? 'warn' : 'good' };
+  if (sysFailed) said.push(`Debian systems could not be checked: ${systems.reason?.message || 'unknown error'}`);
+  return { text: said.join(' '), tone: failed || sysFailed ? 'bad' : totalWarnings || ownFailed ? 'warn' : 'good' };
 }

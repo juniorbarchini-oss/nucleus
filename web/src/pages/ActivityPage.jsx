@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { OUTCOME_TONE, fmtOpKind, fmtOpOutcome, fmtOpStep, fmtTime, orDash, pageOfOp } from '../lib/format.js';
 import { buildServerEntries, resolveAppColor, serverBasePath } from '../lib/servers.js';
+import { opBelongsToServer } from '../lib/systems.js';
 import { Crumbs } from '../components/StorageUi.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState } from '../components/Ui.jsx';
@@ -43,7 +44,7 @@ export function ActivityPage({ id, overview, overviewError, onRefreshOverview, l
 
   const serverOps = useMemo(() => {
     if (!ops || !entry) return [];
-    return ops.filter((o) => (entry.kind === 'oci' ? (!o.app && o.server === entry.serverId) : o.app?.host === entry.name));
+    return ops.filter((o) => opBelongsToServer(o, entry));
   }, [ops, entry]);
 
   const fallbackLabel = id.startsWith('proxmox/') ? id.slice(8) : id.replace(/^docker\//, '');
@@ -137,13 +138,15 @@ export function ActivityPage({ id, overview, overviewError, onRefreshOverview, l
                             <span
                               className="sw"
                               style={{
-                                background: resolveAppColor(
-                                  entry,
-                                  entry.kind === 'oci'
-                                    ? { kind: 'oci', vmid: o.vmid }
-                                    : { kind: 'docker', name: o.app?.name || o.name },
-                                  'var(--other-bar)',
-                                ),
+                                background: o.system
+                                  ? 'var(--other-bar)'
+                                  : resolveAppColor(
+                                    entry,
+                                    entry.kind === 'oci'
+                                      ? { kind: 'oci', vmid: o.vmid }
+                                      : { kind: 'docker', name: o.app?.name || o.name },
+                                    'var(--other-bar)',
+                                  ),
                               }}
                             />
                             {o.name || o.id}
@@ -151,6 +154,7 @@ export function ActivityPage({ id, overview, overviewError, onRefreshOverview, l
                         ) : (
                           <span>{o.name || o.id}</span>
                         )}
+                        {o.system && <span className="pill sys-badge" style={{ marginLeft: 8 }}>Debian</span>}
                       </td>
                       <td>{fmtOpKind(o.kind)}</td>
                       <td className="mono small">{orDash(o.tag)}</td>

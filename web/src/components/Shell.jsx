@@ -1,6 +1,7 @@
 import React from 'react';
 import { APP_NAME } from '../lib/brand.js';
 import { buildServerEntries } from '../lib/servers.js';
+import { systemsPendingCount } from '../lib/systems.js';
 import { storageUnusedCount } from '../lib/unused.js';
 import { BrandLogo, BrandWatermark, Icon } from './Icons.jsx';
 
@@ -30,10 +31,11 @@ export function ThemeToggle({ theme, onToggleTheme }) {
 export function Shell({ route, navigate, user, overview, storage, version, theme, onToggleTheme, onLogout, children }) {
   const isAdmin = user?.role === 'admin';
   const entries = buildServerEntries(overview);
-  const updateCount = entries.reduce((sum, e) => sum + e.updates + e.manualUpdates, 0);
+  const updateCount = entries.reduce((sum, e) => sum + e.updates + e.manualUpdates, 0) + systemsPendingCount(overview?.systems);
   const unusedCount = isAdmin ? storageUnusedCount(storage) : 0;
   const allApps = [...(overview?.apps || []), ...(overview?.docker || [])];
-  const activeOp = allApps.find((a) => a.operation && !a.operation.outcome)?.operation || null;
+  const activeSysOp = (overview?.systems || []).find((s) => s.operation && !s.operation.outcome)?.operation || null;
+  const activeOp = allApps.find((a) => a.operation && !a.operation.outcome)?.operation || activeSysOp;
   const attentionCount = allApps.filter((a) => a.operation?.outcome === 'needs-attention' && !a.operation?.resolved).length;
   const currentVersion = version?.current || null;
   const showVersionNotice = Boolean(isAdmin && version?.available && version?.latest);
@@ -44,7 +46,7 @@ export function Shell({ route, navigate, user, overview, storage, version, theme
   };
 
   const isOn = (key) => {
-    if (key === 'servers') return ['home', 'server', 'storage', 'apps', 'stack', 'activity', 'detail', 'docker', 'new', 'adopt', 'resources'].includes(route.page);
+    if (key === 'servers') return ['home', 'server', 'storage', 'apps', 'stack', 'activity', 'detail', 'docker', 'system', 'new', 'adopt', 'resources'].includes(route.page);
     if (key === 'updates') return ['updates', 'review', 'docker-review'].includes(route.page);
     if (key === 'operations') return ['operations', 'operation'].includes(route.page);
     return route.page === key;

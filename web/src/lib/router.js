@@ -127,6 +127,13 @@ export function matchRoute(pathname) {
   const op = clean.match(/^\/operations\/([a-z0-9_-]+)$/i);
   if (op) return { page: 'operation', id: op[1] };
 
+  const sys = clean.match(/^\/systems\/([^/]+)$/);
+  if (sys) {
+    const system = safeDecode(sys[1]);
+    if (system) return { page: 'system', system };
+    return { page: 'notfound' };
+  }
+
   return { page: 'notfound' };
 }
 

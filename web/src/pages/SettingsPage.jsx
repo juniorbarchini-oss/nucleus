@@ -7,6 +7,7 @@ import {
   formatProgramState, parseNotes, safeExternalUrl, selfUpdateRoute,
 } from '../lib/version.js';
 import { DockerHosts } from '../components/DockerHosts.jsx';
+import { NotificationsTab } from '../components/NotificationsTab.jsx';
 import { ProxmoxServers } from '../components/ProxmoxServers.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, CopyButton, SecretInput } from '../components/Ui.jsx';
@@ -31,8 +32,8 @@ function NotesBlock({ notes }) {
   );
 }
 
-const ADMIN_TABS = new Set(['users', 'server', 'docker']);
-const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'about']);
+const ADMIN_TABS = new Set(['users', 'server', 'docker', 'notifications']);
+const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'notifications', 'about']);
 
 function tabFromSearch(search, isAdmin) {
   const raw = new URLSearchParams(search || '').get('tab');
@@ -220,7 +221,7 @@ export function SettingsPage({ overview, user, search, navigate, version, onRefr
   const tabs = [
     ['account', 'Account'],
     ['totp', 'Two-factor'],
-    ...(isAdmin ? [['users', 'Users'], ['server', 'Servers'], ['docker', 'Docker hosts']] : []),
+    ...(isAdmin ? [['users', 'Users'], ['server', 'Servers'], ['docker', 'Docker hosts'], ['notifications', 'Notifications']] : []),
     ['about', 'About'],
   ];
 
@@ -397,6 +398,8 @@ export function SettingsPage({ overview, user, search, navigate, version, onRefr
       )}
 
       {tab === 'docker' && isAdmin && <DockerHosts overview={overview} onNotify={onNotify} onChanged={onRefreshState} />}
+
+      {tab === 'notifications' && isAdmin && <NotificationsTab onNotify={onNotify} />}
 
       {tab === 'about' && (
         <div className="card-grid">

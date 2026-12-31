@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { DASH } from '../lib/format.js';
 import { byHand, canUpdate } from '../lib/hosts.js';
 import { buildServerEntries, ociAppPath, ociReviewPath, resolveAppColor, serverBasePath } from '../lib/servers.js';
+import { systemPath, systemStatus, systemsForProxmox } from '../lib/systems.js';
 import {
   diskLabel,
   dockerContainerStorageBreakdown,
@@ -11,6 +12,7 @@ import {
   stackStorageBreakdown,
 } from '../lib/storage.js';
 import { Crumbs, StatusDot } from '../components/StorageUi.jsx';
+import { SystemCountText } from '../components/SystemUi.jsx';
 import { Icon } from '../components/Icons.jsx';
 import { Banner, EmptyState } from '../components/Ui.jsx';
 
@@ -25,6 +27,18 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
     () => (entry && isOci ? [...entry.apps].sort((a, b) => a.name.localeCompare(b.name)) : []),
     [entry, isOci],
   );
+  const debianSystems = useMemo(
+    () => (entry && isOci ? systemsForProxmox(overview?.systems, entry.serverId) : []),
+    [entry, isOci, overview?.systems],
+  );
+  const pveRows = useMemo(() => {
+    if (!isOci) return [];
+    const items = [
+      ...ociSorted.map((app) => ({ kind: 'oci', name: app.name, vmid: app.vmid, app })),
+      ...debianSystems.map((sys) => ({ kind: 'debian', name: sys.name, vmid: sys.vmid, sys })),
+    ];
+    return items.sort((a, b) => a.name.localeCompare(b.name) || Number(a.vmid || 0) - Number(b.vmid || 0));
+  }, [isOci, ociSorted, debianSystems]);
   const dockerGroups = useMemo(
     () => (entry && !isOci ? groupDockerStacks(entry.apps) : []),
     [entry, isOci],
@@ -61,7 +75,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
   }
 
   const basePath = entry.path || serverBasePath(entry.id);
-  const title = isOci ? 'OCI containers' : 'Docker';
+  const title = isOci ? (debianSystems.length ? 'Containers' : 'OCI containers') : 'Docker';
   const go = (to) => (e) => { e.preventDefault(); navigate(to); };
 
   return (
@@ -81,7 +95,9 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
           <h1>{title}</h1>
           <p className="lede">
             {isOci
-              ? 'One row per OCI container. Select any app to inspect its disks, backups, variables, and console.'
+              ? (debianSystems.length
+                ? 'OCI and Debian containers on this server. Select a row to inspect details, updates, and actions.'
+                : 'One row per OCI container. Select any app to inspect its disks, backups, variables, and console.')
               : 'One row per Compose stack or standalone container. Select a stack to see its containers and shared disk layout.'}
           </p>
         </div>
@@ -97,7 +113,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
         <Banner tone="warn" title={`${entry.name} is not answering`}>{entry.error}</Banner>
       )}
 
-      {entry.apps.length === 0 ? (
+      {entry.apps.length === 0 && debianSystems.length === 0 ? (
         <EmptyState
           title={isOci ? 'No OCI containers yet' : 'No Docker containers yet'}
           message={isOci ? 'Create a new OCI app from an image or import an existing container.' : 'No containers were reported on this Docker host.'}
@@ -124,7 +140,42 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                   </tr>
                 </thead>
                 <tbody>
-                  {ociSorted.map((o) => {
+                  {pveRows.map((row) => {
+                    if (row.kind === 'debian') {
+                      const s = row.sys;
+                      const st = systemStatus(s);
+                      const to = systemPath(s.id);
+                      const dotTone = st.op ? 'warn' : !st.running ? 'off' : st.broken || (st.error && !st.checked) ? 'bad' : st.restart || st.error ? 'warn' : 'good';
+                      const dotText = st.op ? (s.operation.kind === 'system-restart' ? 'Restarting…' : 'Updating…') : !st.running ? 'Stopped' : st.broken ? 'Unfinished' : st.error ? 'Check failed' : 'Running';
+                      return (
+                        <tr key={s.id} className={!st.running ? 'stopped' : ''}>
+                          <td>
+                            <a className="row-link" href={to} onClick={go(to)}>
+                              <span className="sw" style={{ background: 'var(--other-bar)' }} />
+                              {s.name}
+                            </a>
+                            <span className="pill sys-badge" style={{ marginLeft: 8 }}>Debian</span>
+                            {s.vmid != null && <span className="small muted mono" style={{ marginLeft: 8 }}>{s.vmid}</span>}
+                          </td>
+                          <td>
+                            <span className="status-inline">
+                              <StatusDot tone={dotTone} />
+                              {dotText}
+                            </span>
+                          </td>
+                          <td className="small">
+                            <SystemCountText system={s} />
+                            {st.hasRestart && <span className="pill warn" style={{ marginLeft: 8 }}>Restart pending</span>}
+                          </td>
+                          <td className="mono small muted">{DASH}</td>
+                          <td className="r mono muted">{DASH}</td>
+                          <td className="r">
+                            <a className="btn sm ghost" href={to} onClick={go(to)}>Open</a>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    const o = row.app;
                     const br = ociStorageBreakdown(entry.storage, o.vmid);
                     const diskNames = [...new Set([...(br.systemDisks || []), ...(br.dataDisks || [])])]
                       .map((did) => diskLabel(entry.storage?.disks, did))
@@ -134,7 +185,7 @@ export function AppsPage({ id, overview, overviewError, onRefreshOverview, stora
                     const stopped = o.status !== 'running';
                     const updatable = canUpdate(o);
                     return (
-                      <tr key={o.vmid} className={stopped ? 'stopped' : ''}>
+                      <tr key={`oci-${o.vmid}`} className={stopped ? 'stopped' : ''}>
                         <td>
                           <a className="row-link" href={to} onClick={go(to)}>
                             <span className="sw" style={{ background: resolveAppColor(entry, { kind: 'oci', vmid: o.vmid }, 'var(--srv)') }} />

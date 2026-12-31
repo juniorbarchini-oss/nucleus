@@ -545,7 +545,7 @@ function publicOp(op) {
 }
 
 // Docker hosts, with containers of every kind.
-const dockerHosts = ['no-docker', 'empty'].includes(SCENARIO) || SCENARIO.startsWith('setup') ? [] : (SCENARIO === 'many-hosts' ? ['edge', 'media', 'pbs', 'pve-r630', 'services', 'truenas'] : ['edge', 'media', 'services']).map((name, i) => ({ name, address: `192.0.2.${20 + i}`, port: 22, hostKey: `SHA256:${'k9xM3pQ8rT2vW5yZ1aB4cD7eF0gH3jK6lM9nP2qR5s'}${i}`, from: '192.0.2.6' }));
+const dockerHosts = ['no-docker', 'empty'].includes(SCENARIO) || SCENARIO.startsWith('setup') ? [] : (SCENARIO === 'many-hosts' ? ['edge', 'hpbian', 'media', 'pbs', 'pve-r630', 'services', 'truenas'] : ['edge', 'hpbian', 'media', 'services']).map((name, i) => ({ name, address: `192.0.2.${20 + i}`, port: 22, hostKey: `SHA256:${'k9xM3pQ8rT2vW5yZ1aB4cD7eF0gH3jK6lM9nP2qR5s'}${i}`, from: '192.0.2.6' }));
 const docked = (host, name, project, image, tag, used, more = {}) => ({
   kind: 'docker', host, name, project, service: project && name.replace(`${project}_`, ''), status: 'running', health: null, image, tag, digest: `sha256:${'5c1d2e3f'.repeat(8)}`,
   ports: [], memory: { used: used * MiB, total: 8 * GiB }, cpu: 0.004, uptime: null, self: false, update: null, checkedAt: null, checkError: null, operation: null, ...more,
@@ -564,7 +564,299 @@ const dockerApps = [
   docked('media', 'immich_server', 'immich', 'ghcr.io/immich-app/immich-server', 'v2.4.0', 512, { health: 'unhealthy', ports: [{ public: 2283, private: 2283 }] }),
   docked('media', 'immich_db', 'immich', 'ghcr.io/immich-app/postgres', '14-vectorchord0.4.3', 280, { health: 'healthy' }),
   docked('media', 'oci-console', null, 'localhost/oci-console', 'local', 60, { self: true }),
+  docked('hpbian', 'uptime-kuma', 'monitoring', 'docker.io/louislam/uptime-kuma', '1.23.16', 142, { health: 'healthy', ports: [{ public: 3001, private: 3001 }], cpu: 0.02 }),
+  docked('hpbian', 'caddy', null, 'docker.io/library/caddy', '2.10.0', 28, { ports: [{ public: 443, private: 443 }], cpu: 0.01 }),
 ];
+
+// Debian systems: hpbian (Docker host, restart pending), link (72/48), semaphore (up to date), pihole2 (3/1).
+function makePkgList(total, security, prefix = 'pkg') {
+  const secSamples = [
+    ['openssl', '3.5.0-1', '3.5.1-1+deb13u1'],
+    ['libssl3t64', '3.5.0-1', '3.5.1-1+deb13u1'],
+    ['linux-image-amd64', '6.12.20-1', '6.12.22-1+deb13u1'],
+    ['curl', '8.12.1-1', '8.12.1-3+deb13u1'],
+    ['libcurl4t64', '8.12.1-1', '8.12.1-3+deb13u1'],
+    ['openssh-server', '1:10.0p1-2', '1:10.0p1-5+deb13u1'],
+    ['openssh-client', '1:10.0p1-2', '1:10.0p1-5+deb13u1'],
+    ['systemd', '257.4-1', '257.5-1+deb13u1'],
+    ['ca-certificates', '20250419', '20250419+deb13u1'],
+    ['sudo', '1.9.16p2-1', '1.9.16p2-3+deb13u1'],
+  ];
+  const regSamples = [
+    ['tzdata', '2025a-1', '2025b-1'],
+    ['apt', '3.0.0', '3.0.1'],
+    ['bash', '5.2.37-1', '5.2.37-2'],
+    ['nano', '8.3-1', '8.4-1'],
+    ['jq', '1.7.1-3', '1.7.1-6'],
+    ['git', '1:2.47.2-1', '1:2.47.3-1'],
+    ['iproute2', '6.13.0-1', '6.14.0-1'],
+    ['rsync', '3.4.1-1', '3.4.1-4'],
+  ];
+  const out = [];
+  for (let i = 0; i < security; i++) {
+    if (i < secSamples.length) {
+      const [name, from, to] = secSamples[i];
+      out.push({ name, from, to, security: true });
+    } else {
+      out.push({ name: `lib${prefix}-sec-${i + 1}`, from: `1.${i}.0-1`, to: `1.${i}.1+deb13u1`, security: true });
+    }
+  }
+  const normal = Math.max(0, total - security);
+  for (let i = 0; i < normal; i++) {
+    if (i === 0 && total === 72) {
+      out.push({ name: 'linux-headers-6.12.22+deb13-amd64', from: null, to: '6.12.22-1', security: false });
+    } else if (i < regSamples.length) {
+      const [name, from, to] = regSamples[i];
+      out.push({ name, from, to, security: false });
+    } else {
+      out.push({ name: `${prefix}-util-${i + 1}`, from: `2.${i}.0-1`, to: `2.${i}.2-1`, security: false });
+    }
+  }
+  return out;
+}
+
+const debianSystems = SCENARIO.startsWith('setup') || SCENARIO === 'empty'
+  ? []
+  : [
+      ...(dockerHosts.some((h) => h.name === 'hpbian')
+        ? [{
+            id: 'docker.hpbian',
+            host: 'hpbian',
+            name: 'hpbian',
+            running: true,
+            os: 'Debian GNU/Linux 13 (trixie)',
+            restart: { kernel: '6.12.22+deb13-amd64', programs: ['dockerd', 'containerd', 'sshd'], asked: true },
+            broken: false,
+            error: null,
+            checkedAt: '2026-12-31T18:00:00Z',
+            triedAt: '2026-12-31T18:00:00Z',
+            foundAt: '2026-12-01T10:00:00Z',
+            operation: null,
+            updates: makePkgList(12, 2, 'host'),
+          }]
+        : []),
+      ...(SCENARIO !== 'only-docker'
+        ? [
+            {
+              id: 'lxc.pve1.104',
+              server: 'pve1',
+              vmid: 104,
+              name: 'link',
+              running: true,
+              os: 'Debian GNU/Linux 12 (bookworm)',
+              restart: null,
+              broken: false,
+              error: null,
+              checkedAt: '2026-12-31T18:00:00Z',
+              triedAt: '2026-12-31T18:00:00Z',
+              foundAt: '2026-12-10T09:00:00Z',
+              operation: null,
+              updates: makePkgList(72, 48, 'link'),
+            },
+            {
+              id: 'lxc.pve1.105',
+              server: 'pve1',
+              vmid: 105,
+              name: 'semaphore',
+              running: true,
+              os: 'Debian GNU/Linux 13 (trixie)',
+              restart: null,
+              broken: false,
+              error: null,
+              checkedAt: '2026-12-31T18:05:00Z',
+              triedAt: '2026-12-31T18:05:00Z',
+              foundAt: '2026-12-12T09:00:00Z',
+              operation: null,
+              updates: [],
+            },
+            {
+              id: 'lxc.pve1.106',
+              server: 'pve1',
+              vmid: 106,
+              name: 'pihole2',
+              running: true,
+              os: 'Debian GNU/Linux 13 (trixie)',
+              restart: null,
+              broken: false,
+              error: null,
+              checkedAt: '2026-12-31T18:10:00Z',
+              triedAt: '2026-12-31T18:10:00Z',
+              foundAt: '2026-12-15T09:00:00Z',
+              operation: null,
+              updates: makePkgList(3, 1, 'dns'),
+            },
+            ...(SCENARIO === 'systems-states'
+              ? [
+                  {
+                    id: 'lxc.pve1.107',
+                    server: 'pve1',
+                    vmid: 107,
+                    name: 'stopped-box',
+                    running: false,
+                    os: 'Debian GNU/Linux 12 (bookworm)',
+                    restart: null,
+                    broken: false,
+                    error: null,
+                    checkedAt: '2026-12-29T12:00:00Z',
+                    triedAt: '2026-12-29T12:00:00Z',
+                    foundAt: '2026-12-01T09:00:00Z',
+                    operation: null,
+                    updates: makePkgList(5, 0, 'stop'),
+                  },
+                  {
+                    id: 'lxc.pve1.108',
+                    server: 'pve1',
+                    vmid: 108,
+                    name: 'unchecked-box',
+                    running: true,
+                    os: 'Debian GNU/Linux 13 (trixie)',
+                    restart: null,
+                    broken: false,
+                    error: null,
+                    checkedAt: undefined,
+                    triedAt: undefined,
+                    foundAt: '2026-12-31T19:00:00Z',
+                    operation: null,
+                    updates: [],
+                  },
+                  {
+                    id: 'lxc.pve1.109',
+                    server: 'pve1',
+                    vmid: 109,
+                    name: 'error-box',
+                    running: true,
+                    os: 'Debian GNU/Linux 13 (trixie)',
+                    restart: null,
+                    broken: false,
+                    error: 'apt-get update failed (could not resolve deb.debian.org).',
+                    checkedAt: undefined,
+                    triedAt: '2026-12-31T19:15:00Z',
+                    foundAt: '2026-12-20T09:00:00Z',
+                    operation: null,
+                    updates: [],
+                  },
+                  {
+                    id: 'lxc.pve1.110',
+                    server: 'pve1',
+                    vmid: 110,
+                    name: 'broken-box',
+                    running: true,
+                    os: 'Debian GNU/Linux 13 (trixie)',
+                    restart: null,
+                    broken: true,
+                    error: null,
+                    checkedAt: '2026-12-31T17:00:00Z',
+                    triedAt: '2026-12-31T17:00:00Z',
+                    foundAt: '2026-12-18T09:00:00Z',
+                    operation: null,
+                    updates: [],
+                  },
+                ]
+              : []),
+          ]
+        : []),
+    ];
+
+function publicSystem(sys) {
+  const { updates = [], ...rest } = sys;
+  return {
+    ...rest,
+    waiting: updates.length,
+    security: updates.filter((u) => u.security).length,
+    restart: sys.restart ?? null,
+    operation: sys.operation ?? null,
+  };
+}
+
+let discordConfigured = SCENARIO === 'notifications-set';
+
+function runSystemOp(sys, kind, id) {
+  const isUpdate = kind === 'system-update';
+  const step = isUpdate ? 'install' : 'restart';
+  const op = {
+    id,
+    kind,
+    system: sys.id,
+    name: sys.name,
+    vmid: null,
+    created: nowIso(),
+    step,
+    outcome: null,
+    detail: '',
+    resolved: true,
+    events: [{ n: 1, t: nowIso(), step, kind: 'step', text: '' }],
+  };
+  operations.unshift(op);
+  sys.operation = { ...publicOp(op) };
+  broadcast('operation', publicOp(op));
+  broadcast('overview', getOverview());
+
+  const lines = isUpdate
+    ? [
+        'Reading package lists...',
+        'Building dependency tree...',
+        `Upgrading ${sys.updates.length || 0} package(s) on ${sys.name}...`,
+        ...sys.updates.slice(0, 6).map((u) => `Unpacking ${u.name} (${u.to}) over (${u.from || 'new'}) ...`),
+        'Setting up packages...',
+        'Processing triggers for libc-bin ...',
+      ]
+    : [`Restarting ${sys.name}...`, 'Waiting for system to come back...'];
+
+  let i = 0;
+  const tick = () => {
+    if (i < lines.length) {
+      pushOpEvent(op, step, 'line', lines[i++]);
+      setTimeout(tick, 420);
+      return;
+    }
+    if (isUpdate) {
+      sys.updates = [];
+      sys.broken = false;
+      sys.checkedAt = nowIso();
+      sys.triedAt = sys.checkedAt;
+      sys.error = null;
+      if (sys.id === 'lxc.pve1.104') {
+        sys.restart = { kernel: '6.12.22+deb13-amd64', programs: ['sshd', 'nginx'], asked: true };
+      }
+      op.outcome = 'updated';
+      op.detail = sys.restart
+        ? `Everything was installed. ${sys.name} was not restarted: restart it to use the new version.`
+        : 'Everything was installed. No restart is needed.';
+    } else {
+      sys.restart = null;
+      sys.checkedAt = nowIso();
+      op.outcome = 'restarted';
+      op.detail = `${sys.name} is back.`;
+    }
+    sys.operation = null;
+    pushOpEvent(op, step, 'end', `${op.outcome}: ${op.detail}`);
+    broadcast('operation', publicOp(op));
+    broadcast('overview', getOverview());
+  };
+  setTimeout(tick, 350);
+  return op;
+}
+
+if (debianSystems.some((s) => s.id === 'lxc.pve1.105')) {
+  operations.push({
+    id: 'syssem01up',
+    kind: 'system-update',
+    system: 'lxc.pve1.105',
+    name: 'semaphore',
+    vmid: null,
+    created: '2026-12-30T15:10:00Z',
+    step: 'install',
+    outcome: 'updated',
+    detail: 'Everything was installed. No restart is needed.',
+    resolved: true,
+    events: [
+      { n: 1, t: '2026-12-30T15:10:00Z', step: 'install', kind: 'step', text: '' },
+      { n: 2, t: '2026-12-30T15:10:03Z', step: 'install', kind: 'line', text: 'Reading package lists...' },
+      { n: 3, t: '2026-12-30T15:10:12Z', step: 'install', kind: 'line', text: 'Setting up tzdata (2025b-1) ...' },
+      { n: 4, t: '2026-12-30T15:10:18Z', step: 'install', kind: 'end', text: 'updated: Everything was installed. No restart is needed.' },
+    ],
+  });
+}
 const dockerSaves = [
   { id: 'saveaaaaaa', time: '2026-12-24T18:10:00Z', tag: '2.39.1', digest: null, bytes: 69 * MiB },
   { id: 'savebbbbbb', time: '2026-12-02T12:30:00Z', tag: '2.39.0', digest: null, bytes: 64 * MiB },
@@ -614,9 +906,10 @@ function dockerPart() {
 
 function getOverview() {
   const { docker, sources } = dockerPart();
-  if (SCENARIO === 'only-docker') return { at: nowIso(), servers: [], apps: [], docker, sources: { proxmox: {}, docker: sources }, queue: [] };
+  const systems = debianSystems.map(publicSystem);
+  if (SCENARIO === 'only-docker') return { at: nowIso(), servers: [], apps: [], docker, systems, sources: { proxmox: {}, docker: sources }, queue: [] };
   const seen = getProxmox();
-  return { ...seen, at: nowIso(), docker, sources: { ...seen.sources, docker: sources } };
+  return { ...seen, at: nowIso(), docker, systems, sources: { ...seen.sources, docker: sources } };
 }
 
 function getProxmox() {
@@ -1369,6 +1662,81 @@ const server = http.createServer(async (req, res) => {
         requireAdmin();
         queue = queue.filter((q) => !(q.id === qMatch[1] && q.state === 'waiting'));
         return send(res, 200, { queue });
+      }
+
+      if (m === 'GET' && p === '/api/systems') {
+        return send(res, 200, { systems: debianSystems.map(publicSystem) });
+      }
+      if (m === 'POST' && p === '/api/systems/check') {
+        requireAdmin();
+        const body = await readBody(req);
+        if (body.system) {
+          const found = debianSystems.find((s) => s.id === body.system);
+          if (!found) return send(res, 404, { error: 'There is no such system.' });
+          if (found.running) {
+            found.triedAt = nowIso();
+            if (!found.error) found.checkedAt = found.triedAt;
+          }
+        } else {
+          const now = nowIso();
+          for (const s of debianSystems) {
+            if (!s.running) continue;
+            s.triedAt = now;
+            if (!s.error) s.checkedAt = now;
+          }
+        }
+        broadcast('overview', getOverview());
+        return send(res, 200, { systems: debianSystems.map(publicSystem) });
+      }
+      const sysMatch = p.match(/^\/api\/systems\/([^/]+)(\/update|\/restart)?$/);
+      if (sysMatch) {
+        const sysId = decodeURIComponent(sysMatch[1]);
+        const sys = debianSystems.find((s) => s.id === sysId);
+        if (!sys) return send(res, 404, { error: 'There is no such system.' });
+        const action = sysMatch[2] || '';
+        if (!action && m === 'GET') {
+          return send(res, 200, { ...publicSystem(sys), updates: sys.updates || [] });
+        }
+        if (action === '/update' && m === 'POST') {
+          requireAdmin();
+          const body = await readBody(req);
+          if (!sys.running) return send(res, 409, { error: `${sys.name} is off.` });
+          if (sys.operation) return send(res, 409, { error: `An operation is running on ${sys.name}. Try again when it ends.` });
+          const op = runSystemOp(sys, 'system-update', body.id);
+          return send(res, 200, { operation: op.id });
+        }
+        if (action === '/restart' && m === 'POST') {
+          requireAdmin();
+          const body = await readBody(req);
+          if (body.confirm !== sys.name) return send(res, 400, { error: `Type the name, ${sys.name}, to restart it.` });
+          if (!sys.running) return send(res, 409, { error: `${sys.name} is off.` });
+          if (sys.operation) return send(res, 409, { error: `An operation is running on ${sys.name}. Try again when it ends.` });
+          const op = runSystemOp(sys, 'system-restart', body.id);
+          return send(res, 200, { operation: op.id });
+        }
+      }
+
+      if (p === '/api/notifications') {
+        requireAdmin();
+        if (m === 'GET') return send(res, 200, { discord: discordConfigured });
+        if (m === 'POST') {
+          const body = await readBody(req);
+          const address = typeof body.discord === 'string' ? body.discord.trim() : '';
+          if (!/^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(address)) {
+            return send(res, 400, { error: 'That is not the address of a Discord webhook.' });
+          }
+          discordConfigured = true;
+          return send(res, 200, { discord: true });
+        }
+        if (m === 'DELETE') {
+          discordConfigured = false;
+          return send(res, 200, { discord: false });
+        }
+      }
+      if (m === 'POST' && p === '/api/notifications/test') {
+        requireAdmin();
+        if (!discordConfigured) return send(res, 409, { error: 'There is no Discord webhook yet.' });
+        return send(res, 200, { ok: true });
       }
 
       if (m === 'GET' && p === '/api/operations') {

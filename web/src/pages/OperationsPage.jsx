@@ -46,8 +46,9 @@ export function OperationsPage({ overview, liveBus, navigate }) {
   const filtered = (ops || []).filter((o) => {
     if (filter === 'all') return true;
     if (filter === 'active') return !o.outcome;
-    if (filter === 'attention') return o.outcome === 'needs-attention';
-    return o.kind.replace('docker-', '') === filter;
+    if (filter === 'attention') return o.outcome === 'needs-attention' || o.outcome === 'failed';
+    if (filter === 'system') return Boolean(o.system);
+    return o.kind.replace('docker-', '').replace('system-', '') === filter;
   });
 
   return (
@@ -78,6 +79,7 @@ export function OperationsPage({ overview, liveBus, navigate }) {
             ['variables', 'Variables'],
             ['create', 'Creates'],
             ['delete', 'Deletes'],
+            ['system', 'Debian'],
           ].map(([k, lbl]) => (
             <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{lbl}</button>
           ))}
@@ -101,11 +103,12 @@ export function OperationsPage({ overview, liveBus, navigate }) {
           {filtered.map((o) => {
             const tone = o.outcome ? (OUTCOME_TONE[o.outcome] || 'info') : 'accent';
             const isDocker = Boolean(o.app);
+            const isSystem = Boolean(o.system);
             return (
               <div key={o.id} className="panel">
                 <div className="panel-title">
                   <span className="row" style={{ gap: 6 }}>
-                    <span className={`kind-badge ${isDocker ? '' : 'oci'}`}>{isDocker ? 'Docker' : 'OCI'}</span>
+                    <span className={`kind-badge ${isDocker || isSystem ? '' : 'oci'}`}>{isSystem ? 'Debian' : isDocker ? 'Docker' : 'OCI'}</span>
                     <span className="tag">{fmtOpKind(o.kind)}</span>
                   </span>
                   <span className={`tag ${tone}`}>{o.outcome ? fmtOpOutcome(o.outcome) : `running: ${fmtOpStep(o.kind, o.step)}`}</span>
