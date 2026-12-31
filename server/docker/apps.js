@@ -268,11 +268,11 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
       const data = await link.api('GET', `/containers/${found.Id}/logs`, { query: { stdout: true, stderr: true, timestamps: true, tail: lines }, raw: true });
       return readLogs(data, found.Config?.Tty === true);
     },
-    // For the memory page: who uses it, in the words of Portainer's reading.
+    // For the memory page: who uses it.
     async usage() {
       const { docker, sources } = await this.overview();
       return Object.entries(sources).map(([host, { error }]) => ({
-        endpoint: host, error, ids: (kept.get(host)?.list ?? []).map((c) => c.Id),
+        endpoint: host, error,
         containers: docker.filter((a) => a.host === host && a.status === 'running').map((a) => ({ name: a.name, project: a.project, memory: a.memory.used })),
       }));
     },

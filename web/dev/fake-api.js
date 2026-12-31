@@ -432,11 +432,6 @@ let serverCfg = SCENARIO.startsWith('setup')
       only: '9901, 9900-9949',
     };
 
-let portainerCfg = {
-  url: 'https://192.0.2.20:9443',
-  certificate: '91:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:01:02',
-};
-
 const sessions = new Map();
 const pendingTotp = new Map();
 let setupDone = !SCENARIO.startsWith('setup');
@@ -996,28 +991,6 @@ const server = http.createServer(async (req, res) => {
           hostKey: 'SHA256:k9xM3pQ8rT2vW5yZ1aB4cD7eF0gH3jK6lM9nP2qR5sT',
         });
       }
-      if (p === '/api/portainer') {
-        requireAdmin();
-        if (m === 'GET') return send(res, 200, portainerCfg);
-        if (m === 'POST') {
-          const body = await readBody(req);
-          portainerCfg = { url: body.url, certificate: body.certificate };
-          return send(res, 200, portainerCfg);
-        }
-        if (m === 'DELETE') {
-          portainerCfg = null;
-          return send(res, 200, null);
-        }
-      }
-      if (m === 'POST' && p === '/api/portainer/probe') {
-        requireAdmin();
-        const body = await readBody(req);
-        return send(res, 200, {
-          url: body.url,
-          certificate: { fingerprint: '91:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:01:02', name: 'services.lab.example', until: '2027-08-01T00:00:00Z' },
-        });
-      }
-
       if (p === '/api/docker/hosts') {
         requireAdmin();
         const state = dockerPart().sources;

@@ -81,8 +81,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     docker: () => dockerHosts.list().map(({ name, hostKey }) => ({ name, place: hostKey, names: dockerApps.names(name), busy: dockerEngine.busy(name), measure: () => ofDocker(dockerHosts.apart(name)) })),
   });
   const usage = makeUsage({
-    portainer: () => connection.portainer(),
-    own: () => dockerApps.usage(),
+    docker: () => dockerApps.usage(),
     hostName: () => connection.name() ?? 'Proxmox',
     oci: async () => (connection.pve() ? await apps.overview() : { apps: [] }).apps.filter((a) => a.status === 'running').map((a) => ({ name: a.name, memory: a.memory.used })),
   });
@@ -198,10 +197,6 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     return made;
   });
   unusedRoutes(route, { hosts: dockerHosts, engine: dockerEngine, changed: (host) => storage.changed(host), looking: (host) => storage.looking(host) });
-  route('GET', '/api/portainer', 'admin', () => connection.portainerShown());
-  route('POST', '/api/portainer/probe', 'admin', ({ body }) => connection.portainerProbe(body));
-  route('POST', '/api/portainer', 'admin', ({ body }) => connection.portainerConnect(body));
-  route('DELETE', '/api/portainer', 'admin', () => connection.portainerForget());
 
   dockerRoutes(route, { hosts: dockerHosts, apps: dockerApps, engine: dockerEngine, versions: dockerVersions, show, tags: tags.list, probe, own: IMAGE });
   async function version() {

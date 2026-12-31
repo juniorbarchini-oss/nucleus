@@ -146,7 +146,7 @@ export function ResourcesPage({ overview }) {
       )}
 
       {usage && !groups.length && (
-        <EmptyState icon={<Icon.Resources />} title="No usage data" message="Connect Proxmox or Portainer to see memory usage per app." />
+        <EmptyState icon={<Icon.Resources />} title="No usage data" message="Connect Proxmox or a Docker host to see memory usage per app." />
       )}
 
       {usage && groups.length > 0 && (

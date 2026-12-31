@@ -1,8 +1,7 @@
-// The Proxmox server and the optional Portainer: their settings, and the open links to them.
+// The Proxmox server: its settings, and the open links to it.
 import { Problem } from './errors.js';
 import { hostKeyOf, install, makeHostLink } from './hostlink.js';
 import { certificateOf, extraPermissions, makePve, parseUrl } from './pve.js';
-import { makePortainer } from './usage.js';
 
 const text = (value, name) => {
   if (typeof value !== 'string' || !value || value.length > 500) throw new Problem(400, `The ${name} is missing.`);
@@ -17,24 +16,21 @@ function place({ url, host, port = 22 }) {
 
 export function makeConnection({ store }) {
   let settings = store.read('server', null);
-  let portainer = store.read('portainer', null);
+  // Versions before 1.0.5 could also read Portainer: its key is not kept.
+  if (store.read('portainer', null)) store.write('portainer', null);
   let pve = null;
   let link = null;
-  let docker = null;
   function open() {
     pve?.close();
     link?.close();
     pve = settings && makePve({ url: settings.url, token: settings.token, fingerprint: settings.certificate });
     link = settings && makeHostLink({ host: settings.host, port: settings.port, key: settings.key, fingerprint: settings.hostKey });
   }
-  const openDocker = () => { docker = portainer && makePortainer({ url: portainer.url, token: portainer.token, fingerprint: portainer.certificate }); };
   open();
-  openDocker();
 
   return {
     pve: () => pve,
     link: () => link,
-    portainer: () => docker,
     name: () => settings?.name ?? null,
     server: () => settings && { name: settings.name, url: settings.url, host: settings.host, port: settings.port, certificate: settings.certificate, hostKey: settings.hostKey },
     async probe(body) {
@@ -59,24 +55,6 @@ export function makeConnection({ store }) {
       } finally {
         trial.close();
       }
-    },
-    portainerShown: () => portainer && { url: portainer.url, certificate: portainer.certificate },
-    async portainerProbe(body) {
-      const url = parseUrl(text(body.url, 'address'), 9443);
-      return { url, certificate: await certificateOf(url) };
-    },
-    async portainerConnect(body) {
-      const wanted = { url: parseUrl(text(body.url, 'address'), 9443), token: text(body.token, 'access token'), certificate: text(body.certificate, 'certificate') };
-      await makePortainer({ url: wanted.url, token: wanted.token, fingerprint: wanted.certificate }).containers();
-      portainer = wanted;
-      store.write('portainer', portainer);
-      openDocker();
-      return this.portainerShown();
-    },
-    portainerForget() {
-      portainer = docker = null;
-      store.write('portainer', null);
-      return { ok: true };
     },
     close() {
       pve?.close();

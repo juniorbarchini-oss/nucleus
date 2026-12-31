@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, RESTART_TIMEOUT_MS, canSelfUpdate,
+  MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, RESTART_TIMEOUT_MS, canSelfUpdate, checkAllSummary,
   decideRestartStep, dockerLogsCommand, formatProgramState, isSelfUpdateTarget,
   parseNotes, readSelfRestart, restartTargetUrl, safeExternalUrl, writeSelfRestart,
 } from '../src/lib/version.js';
@@ -79,4 +79,17 @@ test('restart decisions, timeout, logs command, and storage roundtrip', () => {
   assert.deepEqual(readSelfRestart(fakeStorage), saved);
   writeSelfRestart(fakeStorage, null);
   assert.equal(readSelfRestart(fakeStorage), null);
+});
+
+test('Check all speaks of the apps and of Nucleus, and one failure does not hide the other', () => {
+  const done = (value) => ({ status: 'fulfilled', value });
+  const broken = { status: 'rejected', reason: new Error('No answer.') };
+  const same = done({ available: false, latest: '1.0.5', error: null });
+  const newer = done({ available: true, latest: '1.0.6', error: null });
+  assert.deepEqual(checkAllSummary(done({ checked: [] }), same), { text: 'Checked all servers and Nucleus for updates.', tone: 'good' });
+  assert.deepEqual(checkAllSummary(done({ checked: [{ error: null }] }), newer), { text: 'Checked all servers and Nucleus for updates. Nucleus 1.0.6 is available.', tone: 'good' });
+  assert.deepEqual(checkAllSummary(done({ checked: [{ error: 'busy' }] }), newer), { text: 'Checked with 1 warning(s). Nucleus 1.0.6 is available.', tone: 'warn' });
+  assert.deepEqual(checkAllSummary(done({ checked: [] }), broken), { text: 'Checked all servers for updates. Nucleus itself could not be checked.', tone: 'warn' });
+  assert.deepEqual(checkAllSummary(done({ checked: [] }), done({ error: 'GitHub is busy.' })), { text: 'Checked all servers for updates. Nucleus itself could not be checked.', tone: 'warn' });
+  assert.deepEqual(checkAllSummary(broken, newer), { text: 'The apps could not be checked: No answer. Nucleus 1.0.6 is available.', tone: 'bad' });
 });

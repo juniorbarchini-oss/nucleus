@@ -30,8 +30,8 @@ function NotesBlock({ notes }) {
   );
 }
 
-const ADMIN_TABS = new Set(['users', 'server', 'docker', 'portainer']);
-const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'portainer', 'about']);
+const ADMIN_TABS = new Set(['users', 'server', 'docker']);
+const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'about']);
 
 function tabFromSearch(search, isAdmin) {
   const raw = new URLSearchParams(search || '').get('tab');
@@ -74,13 +74,6 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
   const [srvPort, setSrvPort] = useState(22);
   const [srvRootPw, setSrvRootPw] = useState('');
 
-  // Portainer (admin)
-  const [portainer, setPortainer] = useState(null);
-  const [ptUrl, setPtUrl] = useState('');
-  const [ptToken, setPtToken] = useState('');
-  const [ptProbe, setPtProbe] = useState(null);
-  const [ptTrust, setPtTrust] = useState(false);
-
   const [error, setError] = useState('');
 
   const loadAdminTab = useCallback(async (t) => {
@@ -96,11 +89,6 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
         setServer(s);
         if (s?.url) setSrvUrl(s.url);
         if (s?.port) setSrvPort(s.port);
-      }
-      if (t === 'portainer') {
-        const pt = await api.get('/api/portainer');
-        setPortainer(pt);
-        if (pt?.url) setPtUrl(pt.url);
       }
     } catch (err) {
       setError(err.message);
@@ -278,53 +266,10 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
     }
   };
 
-  const probePortainer = async (e) => {
-    e.preventDefault();
-    setError('');
-    setPtTrust(false);
-    setPtProbe(null);
-    try {
-      const res = await api.post('/api/portainer/probe', { url: ptUrl.trim() });
-      setPtProbe(res);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const savePortainer = async (e) => {
-    e.preventDefault();
-    if (!ptProbe || !ptTrust) return;
-    setError('');
-    try {
-      const res = await api.post('/api/portainer', {
-        url: ptProbe.url,
-        token: ptToken,
-        certificate: ptProbe.certificate.fingerprint,
-      });
-      setPortainer(res);
-      setPtToken('');
-      setPtProbe(null);
-      onNotify?.('Portainer saved (read-only).', 'good');
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const removePortainer = async () => {
-    setError('');
-    try {
-      await api.del('/api/portainer');
-      setPortainer(null);
-      onNotify?.('Portainer removed.', 'good');
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
   const tabs = [
     ['account', 'Account'],
     ['totp', 'Two-factor'],
-    ...(isAdmin ? [['users', 'Users'], ['server', 'Server'], ['docker', 'Docker hosts'], ['portainer', 'Portainer']] : []),
+    ...(isAdmin ? [['users', 'Users'], ['server', 'Server'], ['docker', 'Docker hosts']] : []),
     ['about', 'About'],
   ];
 
@@ -558,48 +503,6 @@ export function SettingsPage({ appState, overview, user, search, navigate, versi
 
       {tab === 'docker' && isAdmin && <DockerHosts overview={overview} onNotify={onNotify} onChanged={onRefreshState} />}
 
-      {tab === 'portainer' && isAdmin && (
-        <div className={portainer ? 'card-grid' : 'panel-wide'}>
-          {portainer && (
-            <div className="panel">
-              <div className="panel-title">Connected Portainer (read-only)</div>
-              <dl className="kv-list">
-                <div><dt>URL</dt><dd className="mono">{portainer.url}</dd></div>
-                <div><dt>TLS fingerprint</dt><dd className="mono xs break-all">{orDash(portainer.certificate)}</dd></div>
-              </dl>
-              <div className="card-foot">
-                <span className="xs muted">Read-only access</span>
-                <button type="button" className="btn sm danger" onClick={removePortainer}>Remove</button>
-              </div>
-            </div>
-          )}
-
-          <div className={`panel ${portainer ? '' : 'review-narrow'}`}>
-            <div className="panel-title">{portainer ? 'Update Portainer' : 'Connect Portainer'}</div>
-            <form className="inline-form" onSubmit={probePortainer}>
-              <div className="field">
-                <label htmlFor="pt-url">Portainer URL</label>
-                <input id="pt-url" type="url" value={ptUrl} onChange={(e) => setPtUrl(e.target.value)} placeholder="https://192.0.2.20:9443" required />
-              </div>
-              <button type="submit" className="btn">Probe certificate</button>
-            </form>
-            {ptProbe && (
-              <form className="field-stack mt-16" onSubmit={savePortainer}>
-                <div className="field"><label>TLS fingerprint</label><div className="fingerprint-box">{ptProbe.certificate.fingerprint}</div></div>
-                <label className="ack-check">
-                  <input type="checkbox" checked={ptTrust} onChange={(e) => setPtTrust(e.target.checked)} />
-                  <span>I trust this Portainer TLS certificate.</span>
-                </label>
-                <div className="field" style={{ maxWidth: 420 }}>
-                  <label htmlFor="pt-token">Read-only API token</label>
-                  <SecretInput id="pt-token" value={ptToken} onChange={(e) => setPtToken(e.target.value)} required />
-                </div>
-                <div><button type="submit" className="btn primary" disabled={!ptTrust}>Save Portainer</button></div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
       {tab === 'about' && (
         <div className="card-grid">
           <div className="panel">
