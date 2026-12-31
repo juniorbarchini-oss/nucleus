@@ -177,7 +177,8 @@ export function describeNucleusUpdate({
   const updateHref = selfUpdateRoute(version);
   const selfReady = Boolean(version?.self?.ready && updateHref);
   const hasOp = Boolean(selfApp?.operation);
-  const selfAllowed = !selfApp || canUpdate(selfApp);
+  // Without a saved candidate for this version, the review page asks the registry for it.
+  const selfAllowed = !matchingUpdate || canUpdate(selfApp);
   const canSelfRun = Boolean(available && selfReady && !blockedReasons.length && !hasOp && selfAllowed);
   const isChecked = Boolean(version && checkedAt && latest);
 

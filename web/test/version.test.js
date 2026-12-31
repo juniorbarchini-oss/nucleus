@@ -230,3 +230,16 @@ test('describeNucleusUpdate and updatesEmptyCopy never claim up to date when unc
   assert.doesNotMatch(updatesEmptyCopy(failed, false).message, /Check all/);
   assert.match(updatesEmptyCopy(failed, true).message, /Check all/);
 });
+
+test('the panel offers the update before the Docker check has seen that version', () => {
+  const version = { current: '1.0.5', latest: '1.0.6', available: true, error: null, checkedAt: '2026-12-31T12:00:00Z', self: { host: 'edge', name: 'nucleus', image: NUCLEUS_IMAGE, ready: true } };
+  const app = { kind: 'docker', host: 'edge', name: 'nucleus', image: NUCLEUS_IMAGE, self: true, update: null };
+  for (const update of [null, { tag: '1.0.5' }]) {
+    const panel = describeNucleusUpdate({ version, overview: { docker: [{ ...app, update }] }, isAdmin: true, byHand, canUpdate });
+    assert.equal(panel.action, 'update');
+    assert.equal(panel.updateHref, '/docker/edge/nucleus/review?tag=1.0.6');
+    assert.equal(panel.hidesRow({ ...app, update }), false);
+  }
+  const running = describeNucleusUpdate({ version, overview: { docker: [{ ...app, operation: { kind: 'rollback', id: 'op1' } }] }, isAdmin: true, byHand, canUpdate });
+  assert.equal(running.action, 'busy');
+});
