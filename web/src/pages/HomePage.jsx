@@ -36,7 +36,8 @@ function ServerGauge({ label, gauge, detailNode, title }) {
   );
 }
 
-export function HomePage({ overview, storage, loading, error, onRefresh, navigate }) {
+export function HomePage({ overview, storage, user, loading, error, onRefresh, navigate }) {
+  const isAdmin = user?.role === 'admin';
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     setNowMs(Date.now());
@@ -80,6 +81,11 @@ export function HomePage({ overview, storage, loading, error, onRefresh, navigat
         </div>
         {entries.length > 0 && (
           <div className="page-actions">
+            {isAdmin && (
+              <button type="button" className="btn sm ghost" onClick={() => navigate('/settings?tab=server')}>
+                <Icon.Plus /> Add server
+              </button>
+            )}
             <button type="button" className="btn sm" onClick={() => navigate('/resources')}>
               <Icon.Resources /> Memory usage
             </button>
@@ -99,7 +105,7 @@ export function HomePage({ overview, storage, loading, error, onRefresh, navigat
         <EmptyState
           title="No servers connected"
           message="Connect a Proxmox server or add a Docker host in Settings to start monitoring your infrastructure."
-          action={<button type="button" className="btn primary" onClick={() => navigate('/settings')}>Open Settings</button>}
+          action={<button type="button" className="btn primary" onClick={() => navigate(isAdmin ? '/settings?tab=server' : '/settings')}>{isAdmin ? 'Add server' : 'Open Settings'}</button>}
         />
       )}
 

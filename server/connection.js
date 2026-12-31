@@ -1,6 +1,6 @@
 // The Proxmox servers: their settings, and the open links to each one.
 import { Problem } from './errors.js';
-import { hostKeyOf, install, invite, makeHostLink, newKey } from './hostlink.js';
+import { LEFT, hostKeyOf, install, invite, makeHostLink, newKey } from './hostlink.js';
 import { certificateOf, extraPermissions, makePve, parseUrl } from './pve.js';
 
 const text = (value, name) => {
@@ -138,7 +138,7 @@ export function makeConnections({ store, now = Date.now }) {
         }
         const extra = extraPermissions(permissions);
         const warnings = extra.length ? [`The console's token can do more than it needs: ${extra.join(', ')}.`] : [];
-        if (!made.tidied) warnings.push('The key of the command could not be taken out of the server. It stops working by itself in a few minutes.');
+        if (!made.tidied) warnings.push(LEFT);
         return { ok: true, id: settings.id, name, warnings };
       } finally {
         trial.close();

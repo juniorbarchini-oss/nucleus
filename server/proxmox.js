@@ -74,6 +74,7 @@ export function proxmoxRoutes(route, find) {
   on('GET', 'apps/:vmid/check', 'admin', (s, { params, url }) => s.ask('check', [good('vmid', params.vmid), good('tag', url.searchParams.get('tag'))]));
   on('POST', 'apps/:vmid/power', 'admin', async (s, { params, body }) => {
     await s.mayAct(params.vmid);
+    find(s.id); // it may be on its way out by now
     await s.connection.pve().power(params.vmid, body.action);
     s.apps.changed(Number(params.vmid));
     return { ok: true };

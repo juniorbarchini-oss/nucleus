@@ -16,9 +16,25 @@ import { containers, disks, extraOcis, folders, machines, ocis as baseOcis } fro
 const [port = 8098, web] = process.argv.slice(2);
 const STEP = Number(process.env.STEP ?? 1500);
 const SERVERS = Number(process.env.SERVERS ?? 1);
-const pveServers = SERVERS >= 2 ? [{ id: 'pve1', name: 'pve1' }, { id: 'pve2', name: 'pve2' }] : [{ id: 'pve1', name: 'pve1' }];
-const pveIds = pveServers.map((s) => s.id);
-const ocis = SERVERS >= 2 ? [...baseOcis, ...extraOcis] : baseOcis;
+const SETUP_MODE = process.env.SETUP === '1';
+const LEAVE_CMD = 'sed -i "/oci-console remote/d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
+const makeServerMeta = (id, ip = machines[id]?.ip || '192.0.2.9', port = 22) => ({
+  id,
+  name: id,
+  url: `https://${ip}:${port === 22 ? 8006 : 8006}`,
+  host: ip,
+  port,
+  certificate: `AB:CD:EF:${id.toUpperCase().padEnd(4, '0').slice(0, 4)}:12:34:56:78`,
+  hostKey: `SHA256:practice-${id}-hostkey`,
+  connected: true,
+  only: null,
+});
+let pveServers = SETUP_MODE
+  ? []
+  : (SERVERS >= 2 ? [makeServerMeta('pve1'), makeServerMeta('pve2')] : [makeServerMeta('pve1')]);
+const pveIds = () => pveServers.map((s) => s.id);
+let ocis = SETUP_MODE ? [] : (SERVERS >= 2 ? [...baseOcis, ...extraOcis] : [...baseOcis]);
+const pendingProbes = new Map();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oci-console-showcase-'));
 const store = makeStore(path.join(dir, 'data'));
 const auth = makeAuth({ store });
@@ -59,7 +75,7 @@ function versionPayload() {
           ready,
         }
       : null,
-    programs: Object.fromEntries(pveIds.map((id) => [
+    programs: Object.fromEntries(pveIds().map((id) => [
       id,
       VERSION_MODE === 'failed'
         ? { version: '0.9.8', state: 'failed', error: 'The program could not be updated.' }
@@ -117,7 +133,7 @@ function overview() {
     servers, at,
     apps: ocis.map(appOf), docker: containers.map(dockerOf), queue: queue.map(({ op, ...q }) => q),
     sources: {
-      proxmox: Object.fromEntries(pveIds.map((id) => [id, { proxmox: { asOf: at, error: null, late: false }, host: { asOf: at, error: null, late: false } }])),
+      proxmox: Object.fromEntries(pveIds().map((id) => [id, { proxmox: { asOf: at, error: null, late: false }, host: { asOf: at, error: null, late: false } }])),
       docker: Object.fromEntries(hostNames.map((h) => [h, { asOf: at, error: null, late: false, machine: machine(h), machineAt: at }])),
     },
   };
@@ -127,7 +143,7 @@ function overview() {
 const DAY = { pve1: 40, pve2: 22, media: 130, edge: 75, services: 12 };
 const measuring = new Set();
 function partsOf(name) {
-  if (pveIds.includes(name)) {
+  if (pveIds().includes(name)) {
     return ocis.filter((a) => a.server === name).flatMap((a) => [['system', 'rootfs', '/', a.system], ...(a.data ? [['data', 'mp0', a.data[2], a.data]] : [])].map(([kind, key, where, [disk, size]], i) => ({
       kind, vmid: a.vmid, key, path: where, volume: `${disk}:vm-${a.vmid}-disk-${i}`, disk: disks[name].find((d) => d.names.includes(disk)).id, bytes: size * MB })));
   }
@@ -140,10 +156,10 @@ function partsOf(name) {
     ...folders.filter((f) => f.host === name).map((f) => ({ kind: 'data', type: !f.source.startsWith('/') ? 'volume' : 'bind', source: f.source, disk: f.disk, bytes: f.size === null ? null : f.size * MB, users: f.users, network: f.disk === null })),
   ];
 }
-const storage = () => ({ servers: [...pveIds, ...hostNames].map((name) => {
-  const isPve = pveIds.includes(name);
+const storage = () => ({ servers: [...pveIds(), ...hostNames].map((name) => {
+  const isPve = pveIds().includes(name);
   return {
-    id: isPve ? `proxmox/${name}` : `docker/${name}`, kind: isPve ? 'proxmox' : 'docker', name, at: ago(DAY[name]), measuring: measuring.has(name), error: null, unused: isPve ? null : counted(leftovers(name)), ...shape({ disks: disks[name], parts: partsOf(name) }),
+    id: isPve ? `proxmox/${name}` : `docker/${name}`, kind: isPve ? 'proxmox' : 'docker', name, at: ago(DAY[name] ?? 5), measuring: measuring.has(name), error: null, unused: isPve ? null : counted(leftovers(name)), ...shape({ disks: disks[name], parts: partsOf(name) }),
   };
 }) });
 
@@ -226,7 +242,7 @@ const mineOci = (server, vmid) => ocis.find((a) => a.server === server && a.vmid
 const mineDocker = ({ host, name }) => containers.find((c) => c.host === host && c.name === name) ?? (() => { throw new Problem(404, 'Docker does not have it any more.'); })();
 const updateOci = (id, a, tag) => run('update', id, { name: a.name, server: a.server, vmid: a.vmid }, tag, () => { a.tag = tag; if (a.update === tag) a.update = null; });
 function pull() {
-  for (const s of pveIds) {
+  for (const s of pveIds()) {
     const running = queue.find((one) => one.server === s && one.state === 'running');
     if (running) {
       const op = operations.find((o) => o.id === running.id);
@@ -266,9 +282,10 @@ const extend = ({ route }) => {
   route('GET', '/api/overview', 'viewer', overview);
   route('GET', '/api/storage', 'viewer', storage);
   route('POST', '/api/storage/measure', 'admin', ({ body }) => {
-    const names = [...pveIds, ...hostNames].filter((n) => !body.server || (pveIds.includes(n) && body.server === `proxmox/${n}`) || body.server === `docker/${n}`);
+    const ids = pveIds();
+    const names = [...ids, ...hostNames].filter((n) => !body.server || (ids.includes(n) && body.server === `proxmox/${n}`) || body.server === `docker/${n}`);
     for (const n of names) { measuring.add(n); setTimeout(() => { measuring.delete(n); DAY[n] = 0; }, 6000); }
-    return { measuring: names.map((n) => (pveIds.includes(n) ? `proxmox/${n}` : `docker/${n}`)) };
+    return { measuring: names.map((n) => (ids.includes(n) ? `proxmox/${n}` : `docker/${n}`)) };
   });
   route('GET', '/api/docker/hosts/:host/unused', 'admin', ({ params }) => ({ at: new Date().toISOString(), place: `demo-${params.host}`, ...leftovers(params.host) }));
   route('POST', '/api/docker/hosts/:host/unused/remove', 'admin', async ({ params, body }) => {
@@ -282,7 +299,87 @@ const extend = ({ route }) => {
   });
   route('GET', '/api/usage', 'viewer', () => ({ sources: [], groups: [...ocis.filter((a) => a.status !== 'stopped').map((a) => ({ name: a.name, kind: 'oci', where: a.server, memory: a.memory * MB, single: false, parts: [] })),
     ...Object.values(Object.groupBy(containers, (c) => `${c.host}/${c.project ?? c.name}`)).map((list) => ({ name: list[0].project ?? list[0].name, kind: 'docker', where: list[0].host, memory: list.reduce((s, c) => s + c.memory, 0) * MB, single: list.length === 1, parts: list.map((c) => ({ name: c.name, memory: c.memory * MB })) }))].sort((a, b) => b.memory - a.memory) }));
-  route('GET', '/api/servers', 'admin', () => pveServers.map((s) => ({ id: s.id, name: s.name, url: `https://${machines[s.id].ip}:8006`, host: machines[s.id].ip, port: 22, certificate: 'AB:CD:EF', hostKey: 'SHA256:practice', connected: true, only: null })));
+  route('GET', '/api/servers', 'admin', () => pveServers.map((s) => ({ ...s })));
+  route('POST', '/api/servers/probe', 'admin', async ({ body }) => {
+    await new Promise((done) => setTimeout(done, 300));
+    let url = String(body.url || '').trim();
+    let parsed;
+    try { parsed = new URL(url); } catch { throw new Problem(400, 'Enter a valid https:// address.'); }
+    if (parsed.protocol !== 'https:') throw new Problem(400, 'The Proxmox address must start with https://.');
+    const port = Number(body.port ?? 22);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Problem(400, 'The SSH port is not valid.');
+    const host = parsed.hostname;
+    const publicKey = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${crypto.randomBytes(18).toString('base64').replace(/[^A-Za-z0-9]/g, 'A').slice(0, 42)} oci-console-setup`;
+    const hostKey = `SHA256:practice-${host.replace(/[^a-z0-9]/gi, '-')}-hostkey`;
+    const fingerprint = `AB:4C:91:7E:22:0F:14:98:C3:44:72:10:AA:BC:${crypto.randomBytes(2).toString('hex').toUpperCase()}:3A`;
+    pendingProbes.set(publicKey, { host, port, hostKey, tries: 0 });
+    return {
+      url: parsed.origin,
+      host,
+      port,
+      certificate: { fingerprint, name: `${host}.lab.example`, until: new Date(Date.now() + 365 * D1 * 60000).toISOString() },
+      hostKey,
+      publicKey,
+      command: `install -d -m 700 /root/.ssh && printf '\\n%s\\n' '${publicKey}' >> "$(readlink -f /root/.ssh/authorized_keys)"`,
+    };
+  });
+  route('POST', '/api/servers', 'admin', async ({ body }) => {
+    await new Promise((done) => setTimeout(done, 500));
+    const offered = pendingProbes.get(body.publicKey);
+    if (!offered || body.url?.includes('192.0.2.98')) {
+      throw new Problem(400, 'That key is not valid any more. Start again with the address.');
+    }
+    offered.tries += 1;
+    if (offered.host === '192.0.2.99' && offered.tries === 1) {
+      throw new Problem(409, 'The command has not been run on that server yet.');
+    }
+    const existing = body.id ? pveServers.find((s) => s.id === body.id) : null;
+    if (body.id && !existing) throw new Problem(404, 'There is no such server.');
+    const host = new URL(body.url).hostname;
+    let id = existing?.id;
+    if (!id) {
+      let n = 1;
+      while (pveServers.some((s) => s.id === `pve${n}`)) n += 1;
+      id = `pve${n}`;
+    }
+    const next = {
+      id,
+      name: existing?.name || id,
+      url: body.url,
+      host,
+      port: Number(body.port || 22),
+      certificate: body.certificate,
+      hostKey: body.hostKey,
+      connected: true,
+      only: existing?.only ?? null,
+    };
+    if (existing) {
+      Object.assign(existing, next);
+    } else {
+      pveServers.push(next);
+      machines[id] ??= { os: 'Proxmox VE 9.3.1', ip: host, cores: 4, cpu: 0.08, memory: [8200, 32000], days: 7 };
+      disks[id] ??= [{ id: 'sda', names: ['local', 'local-lvm'], drives: [{ name: 'sda', model: 'SSD 500G', size: 500e9, ssd: true }], total: 500e9, used: 62e9 }];
+      DAY[id] ??= 3;
+    }
+    pendingProbes.delete(body.publicKey);
+    publish('overview', overview());
+    return { ok: true, id: next.id, name: next.name, warnings: [] };
+  });
+  route('DELETE', '/api/servers/:server', 'admin', async ({ params }) => {
+    await new Promise((done) => setTimeout(done, 400));
+    const idx = pveServers.findIndex((s) => s.id === params.server);
+    if (idx < 0) throw new Problem(404, 'There is no such server.');
+    if (queue.some((q) => q.server === params.server && ['running', 'waiting'].includes(q.state))) {
+      throw new Problem(409, `An operation is running or waiting on ${pveServers[idx].name}. Try again when it ends.`);
+    }
+    const removed = pveServers[idx];
+    pveServers.splice(idx, 1);
+    ocis = ocis.filter((a) => a.server !== removed.id);
+    // Practice case: removing pve2 (or a disconnected server) simulates an unreachable host and returns the manual cleanup command.
+    const needsManual = removed.id === 'pve2' || !removed.connected;
+    publish('overview', overview());
+    return { ok: true, command: needsManual ? LEAVE_CMD : null };
+  });
   route('GET', '/api/docker/hosts', 'admin', () => hostNames.map((name) => ({ name, address: machines[name].ip, port: 22, hostKey: 'SHA256:practice', from: '192.0.2.6', connected: true, error: null })));
   route('GET', '/api/operations', 'viewer', () => ({ operations: operations.map(shownOp), sources: { proxmox: {}, docker: {} } }));
   route('GET', '/api/operations/:id', 'viewer', ({ params }) => operations.find((o) => o.id === params.id) ?? (() => { throw new Problem(404, 'There is no such operation.'); })());
@@ -339,7 +436,7 @@ const extend = ({ route }) => {
   });
 };
 
-app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), log: () => {}, extend, servers: () => pveServers.map((s) => ({ id: s.id, name: s.name, connected: true })), docker: () => hostNames.length });
+app = makeApp({ store, auth, ...(web ? { web: path.resolve(web) } : {}), log: () => {}, extend, servers: () => pveServers.map((s) => ({ id: s.id, name: s.name, connected: s.connected })), docker: () => hostNames.length });
 // Simulate a brief outage during a practice self-update so the restart flow can be tested end-to-end.
 const baseListeners = app.server.listeners('request');
 app.server.removeAllListeners('request');
@@ -351,7 +448,7 @@ app.server.on('request', (req, res) => {
   }
   for (const fn of baseListeners) fn.call(app.server, req, res);
 });
-await auth.setup({ headers: {}, socket: {} }, { setHeader() {} }, { name: 'admin', password: 'demo-password' });
+if (!SETUP_MODE) await auth.setup({ headers: {}, socket: {} }, { setHeader() {} }, { name: 'admin', password: 'demo-password' });
 setInterval(() => publish('overview', overview()), 5000).unref();
-app.server.listen(Number(port), '127.0.0.1', () => console.log(`Practice data on http://127.0.0.1:${port} (admin / demo-password)`));
+app.server.listen(Number(port), '127.0.0.1', () => console.log(`Practice data on http://127.0.0.1:${port} (${SETUP_MODE ? 'setup mode' : 'admin / demo-password'})`));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }); process.exit(0); });

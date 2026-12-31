@@ -18,7 +18,7 @@ import { IMAGE, makeVersionCheck } from './version.js';
 import { makeStorage, ofDocker, ofProxmox } from './storage.js';
 
 // By hand, when the server did not answer.
-const LEAVE = 'sed -i "\\#oci-console remote\\\" #d" "$(readlink -f /root/.ssh/authorized_keys)"; pveum user token remove oci-console@pve console';
+const LEAVE = 'sed -i "\\#oci-console remote\\\" #d" "$(readlink -f /root/.ssh/authorized_keys)"; rm -f /etc/oci-console/token; pveum user token remove oci-console@pve console';
 const BACKLOG = 4 << 20; // a page that stops reading is cut; it reconnects by itself
 export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, search = searchImages, docker = {}, release = {}, program = {} }) {
   const connections = makeConnections({ store });
@@ -318,7 +318,7 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
   return {
     connections,
     connect,
-    proxmox: (id) => servers.get(id) ?? null,
+    proxmox: (id) => (leaving.has(id) ? null : servers.get(id) ?? null),
     docker: () => dockerHosts.names().length,
     servers: () => every().map((s) => ({ id: s.id, name: s.name(), connected: s.apps.connected() })),
     close() {
