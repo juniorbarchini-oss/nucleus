@@ -34,7 +34,7 @@ async function machine(t, dir, node = 'pve1') {
   };
   const ssh = await fakeSsh(t, {
     password: 'root-password',
-    command(command, input, _channel, state) {
+    async command(command, input, _channel, state) {
       if (command.startsWith('sh -c')) {
         state.allowed = /ssh-ed25519 \S+/.exec(command)[0];
         return '{"token": "oci-console@pve!console=token-secret"}\n';
@@ -42,7 +42,7 @@ async function machine(t, dir, node = 'pve1') {
       const [verb, ...args] = command.split(' ');
       got.push([verb, args, input ? JSON.parse(input) : undefined]);
       if (verb === 'follow') return '';
-      return `${JSON.stringify(answers[verb] ? answers[verb](...args) : { operation: args.at(-1) })}\n`;
+      return `${JSON.stringify(answers[verb] ? await answers[verb](...args) : { operation: args.at(-1) })}\n`;
     },
   });
   return { pve, ssh, got, answers, lab, place: { url: pve.url, host: '127.0.0.1', port: ssh.port } };
@@ -359,4 +359,36 @@ test('a server is not connected twice, and connecting it again keeps its ID', as
   assert.deepEqual((await c.api('GET', '/api/servers')).body.map((s) => [s.id, s.name]), [['pve1', 'renamed']]);
   assert.equal((await join(c, c.place, { id: 'nobody' })).status, 404);
   assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 200);
+});
+
+test('another machine in the place of a server takes nothing of the old one', async (t) => {
+  const c = await withServer(t);
+  c.answers.tags = () => ({ tags: ['1', '2'] });
+  await c.api('POST', '/api/versions/check', {});
+  const other = await machine(t, folder(t));
+  // A restart asked for the old one is still being decided when the new one comes.
+  let answer;
+  const asked = new Promise((done) => { c.answers.apps = () => { done(); return new Promise((ok) => { answer = ok; }); }; });
+  const power = c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' });
+  await asked;
+  assert.deepEqual((await join(c, other.place, { id: 'pve1' })).body, { ok: true, id: 'pve1-2', name: 'pve1', warnings: [] });
+  answer({ apps: [c.lab], only: null });
+  assert.notEqual((await power).status, 200);
+  assert.deepEqual([c.pve, other.pve].map((p) => p.seen.filter((r) => r.method === 'POST').length), [0, 0]);
+  const { body } = await c.api('GET', '/api/overview');
+  assert.deepEqual([body.servers.map((s) => s.id), body.apps.map((a) => [a.server, a.update, a.checkedAt])], [['pve1-2'], [['pve1-2', null, null]]]);
+  assert.equal((await c.api('GET', '/api/servers/pve1/apps/9901')).status, 404);
+});
+
+test('two servers with the same name are told apart, and Usage says which one is off', async (t) => {
+  const c = await withServer(t);
+  const other = await machine(t, folder(t));
+  assert.deepEqual((await join(c, other.place)).body, { ok: true, id: 'pve1-2', name: 'pve1 (127.0.0.1)', warnings: [] });
+  await c.api('GET', '/api/usage');
+  await other.pve.close();
+  await other.ssh.close();
+  await new Promise((done) => setTimeout(done, 4100));
+  const { body } = await c.api('GET', '/api/usage');
+  assert.deepEqual(body.groups.map((g) => g.where), ['pve1', 'pve1 (127.0.0.1)']);
+  assert.deepEqual(body.sources.map((s) => [s.name, s.error === null]), [['pve1', true], ['pve1 (127.0.0.1)', false]]);
 });

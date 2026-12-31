@@ -169,3 +169,27 @@ test('an operation started by someone else is followed too', async (t) => {
   await soon();
   assert.deepEqual(page.log(IDS[0]), [1]);
 });
+
+test('a server that is connected again is followed through its new link', async (t) => {
+  const h = fakeHost();
+  let link = { ...h.link, follow: () => new Promise((done) => { h.cut = () => done(null); }) }; // it was closed
+  const live = makeLive({ servers: { ids: () => ['pve1'], link: () => link }, store: makeStore(folder(t)), retry: 5, name: () => 'app' });
+  t.after(() => live.close());
+  live.enqueue([item(0)]);
+  await until(() => h.cut);
+  link = h.link;
+  h.cut();
+  live.resume(['pve1']);
+  h.end(IDS[0], 'updated');
+  await until(() => live.queue()[0].state === 'updated');
+});
+
+test('one ID is never used on two servers', async (t) => {
+  const hosts = { pve1: fakeHost(), pve2: fakeHost() };
+  const live = makeLive({ servers: { ids: () => Object.keys(hosts), link: (id) => hosts[id].link }, store: makeStore(folder(t)), retry: 5, name: () => 'app' });
+  t.after(() => live.close());
+  await live.start('pve1', 'update', [9901, '2', 'x'], undefined, IDS[0]);
+  await assert.rejects(live.start('pve2', 'update', [9901, '2', 'x'], undefined, IDS[0]), { status: 409 });
+  assert.throws(() => live.enqueue([item(0, { server: 'pve2' })]), { status: 409 });
+  assert.equal(hosts.pve2.ops.size, 0);
+});

@@ -17,8 +17,8 @@ function partName(name, project) {
   return /[a-z]/i.test(rest) ? rest : name;
 }
 
-export function group(docker, oci, servers) {
-  const groups = oci.map(({ name, memory, where }) => ({ name, kind: 'oci', where, memory, single: false, parts: [{ name, memory }] }));
+export function group(docker, oci) {
+  const groups = oci.flatMap(({ name: where, apps }) => apps.map(({ name, memory }) => ({ name, kind: 'oci', where, memory, single: false, parts: [{ name, memory }] })));
   for (const { endpoint, containers } of docker) {
     const projects = new Map();
     for (const { name, project, memory } of containers) {
@@ -34,15 +34,15 @@ export function group(docker, oci, servers) {
   }
   return {
     groups: groups.sort(largest),
-    sources: [...servers.map((name) => ({ name, error: null })), ...docker.map(({ endpoint, error }) => ({ name: endpoint, error }))],
+    sources: [...oci.map(({ name, error }) => ({ name, error })), ...docker.map(({ endpoint, error }) => ({ name: endpoint, error }))],
   };
 }
 
-export function makeUsage({ docker, oci, servers }) {
+export function makeUsage({ docker, oci }) {
   return {
     async read() {
       const [containers, apps] = await Promise.all([docker(), oci()]);
-      return group(containers, apps, servers());
+      return group(containers, apps);
     },
   };
 }

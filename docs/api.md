@@ -36,7 +36,7 @@ Each server has an `id` that never changes, made from its first name: letters, n
 |---|---|
 | `GET /api/servers` | `[{id, name, url, host, port, certificate, hostKey, connected, only}]` |
 | `POST /api/servers/probe` `{url, port}` | `{url, host, port, certificate: {fingerprint, name, until}, hostKey}`. Nothing is sent to the host; the person confirms both |
-| `POST /api/servers` `{url, port, certificate, hostKey, password, id?}` | `{ok, id, name, warnings: [text]}`. Adds a server; with the `id` of one of the list, connects that one again. `409` if that machine is already there with another ID. Takes up to a minute. The password is root's, used once and never stored |
+| `POST /api/servers` `{url, port, certificate, hostKey, password, id?}` | `{ok, id, name, warnings: [text]}`. Adds a server; with the `id` of one of the list, connects that one again. `409` if that machine is already there with another ID. If another machine takes the place of one of the list, it gets an `id` of its own, so look at the `id` of the answer: the old one is gone, with its queue. Takes up to a minute. The password is root's, used once and never stored |
 
 ## Apps
 

@@ -28,9 +28,17 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
   const publish = (type, data) => { for (const page of pages) page(type, data); };
   const wait = () => new Promise((done) => setTimeout(done, retry).unref());
 
+  const gone = (from) => from.server !== undefined && !servers.ids().includes(from.server);
+  // An ID belongs to the first place that uses it. The same one somewhere else would mix both.
+  const owners = new Map();
+  function claim(id, from) {
+    if ((owners.get(id) ?? from) !== from) throw new Problem(409, 'That ID belongs to an operation of another server.');
+    owners.set(id, from);
+  }
+
   // Repeats while the host does not answer. Every request carries its ID, so repeating is safe.
   async function insist(action, from) {
-    while (!closed) {
+    while (!closed && !gone(from)) {
       try {
         return await action(from.link() || (() => { throw new Problem(503, 'No server.'); })());
       } catch (e) {
@@ -51,7 +59,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
       const first = await insist((link) => link.ask('status', [id]), from);
       if (!first) return null;
       show(first);
-      const last = await insist((link) => link.follow(id, entry.events.length ? entry.events.at(-1).n + 1 : 1, (event) => {
+      const follow = () => insist((link) => link.follow(id, entry.events.length ? entry.events.at(-1).n + 1 : 1, (event) => {
         entry.events.push(event);
         publish('log', { operation: id, event });
         if (event.step === entry.op.step) return;
@@ -60,6 +68,12 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
         // Some things are known only after the first steps, such as all that the operation touches.
         if (from.refresh) from.link()?.ask('status', [id]).then((op) => { if (!entry.op.outcome && !op.outcome) show(op); }).catch(() => {});
       }), from);
+      // Without an end, the link was closed: if the server was connected again, it goes on through the new one.
+      let last = await follow();
+      while (!last && !closed && !gone(from) && known.get(id) === entry) {
+        await wait();
+        last = await follow();
+      }
       if (!last) return null;
       show(last);
       onEnd(entry.op);
@@ -108,6 +122,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
         && wanted.every((w) => w && Object.entries(RULES).every(([key, rule]) => rule.test(String(w[key] ?? ''))) && servers.ids().includes(w.server))
         && new Set(wanted.map((w) => w.id)).size === wanted.length;
       if (!good) throw new Problem(400, 'The list of updates is not valid.');
+      for (const w of wanted) claim(w.id, main(w.server));
       if (!items.some(active)) items = []; // the last round is over
       for (const w of wanted) {
         const same = (i) => i.id === w.id || (i.server === w.server && i.vmid === Number(w.vmid) && i.digest === w.digest && active(i));
@@ -129,7 +144,8 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
     async start(server, verb, args, input, id) {
       const link = servers.link(server);
       if (!link) throw new Problem(503, 'No Proxmox server is connected.');
-      const { operation } = await link.ask(verb, [...args, goodId(id)], input);
+      claim(goodId(id), main(server));
+      const { operation } = await link.ask(verb, [...args, id], input);
       track(operation, main(server)).catch(() => {});
       return { operation };
     },
@@ -139,6 +155,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
         insist((link) => link.ask('operations'), main(server)).then((found) => found?.operations.filter((op) => !op.outcome).forEach((op) => track(op.id, main(server)).catch(() => {})), () => {});
       }
     },
+    claim,
     // An operation of another source: {link(), shape(op)}.
     follow: (id, from) => { track(id, from).catch(() => {}); },
     unfinished: (from) => [...known.values()].filter((e) => e.from === from && e.op && !e.op.outcome).map((e) => e.op),
@@ -157,7 +174,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
     },
     watched: () => pages.size > 0,
     busy: (server) => items.some((i) => i.server === server && active(i)) || [...known.values()].some(({ op, from }) => from === main(server) && op && !op.outcome),
-    // Another machine takes that place: nothing asked for the old one may reach it.
+    // That server is no longer here.
     forget(server) {
       items = items.filter((i) => i.server !== server);
       for (const [id, { from }] of known) if (from === main(server)) known.delete(id);
