@@ -35,6 +35,7 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
     if ((owners.get(id) ?? from) !== from) throw new Problem(409, 'That ID belongs to an operation of another server.');
     owners.set(id, from);
   }
+  for (const item of items) owners.set(item.id, main(item.server));
 
   // Repeats while the host does not answer. Every request carries its ID, so repeating is safe.
   async function insist(action, from) {
@@ -50,6 +51,11 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
   }
 
   function track(id, from) {
+    try {
+      claim(id, from);
+    } catch (e) {
+      return Promise.reject(e);
+    }
     const old = known.get(id);
     if (old) return old.ended;
     const entry = { op: null, events: [], from };

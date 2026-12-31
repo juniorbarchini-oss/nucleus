@@ -27,6 +27,13 @@ export function newId(name, used) {
   }
 }
 
+function distinct(plain, host, used) {
+  for (let n = 0; ; n++) {
+    const name = [plain, `${plain} (${host})`][n] ?? `${plain} (${host}, ${n})`;
+    if (!used.includes(name)) return name;
+  }
+}
+
 // Versions before 1.1 knew a single server. What was kept about it goes to its ID. The list is
 // written last, so a cut halfway only means doing it again.
 function convert(store) {
@@ -99,8 +106,10 @@ export function makeConnections({ store }) {
         const same = old?.settings().hostKey === hostKey;
         const plain = nodes.length === 1 ? nodes[0].node : where.host;
         // Two servers may say the same name, and a person has to tell them apart.
-        const name = [...all.values()].some((c) => c !== old && c.name() === plain) ? `${plain} (${where.host})` : plain;
-        const id = same ? body.id : newId(plain, [...all.keys()]);
+        const name = distinct(plain, where.host, [...all.values()].filter((c) => c !== old).map((c) => c.name()));
+        const retired = store.read('retired', []);
+        const id = same ? body.id : newId(plain, [...all.keys(), ...retired]);
+        if (old && !same) store.write('retired', [...retired, old.id]); // an address of the old one never leads to another
         const settings = { id, ...where, name, certificate, hostKey, key: made.key, token: made.token };
         store.write('servers', old ? [...all.values()].map((c) => (c === old ? settings : c.settings())) : [...[...all.values()].map((c) => c.settings()), settings]);
         if (same) old.open(settings);

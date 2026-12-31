@@ -193,3 +193,14 @@ test('one ID is never used on two servers', async (t) => {
   assert.throws(() => live.enqueue([item(0, { server: 'pve2' })]), { status: 409 });
   assert.equal(hosts.pve2.ops.size, 0);
 });
+
+test('an operation found after a restart keeps its ID for its server', async (t) => {
+  const hosts = { pve1: fakeHost(), pve2: fakeHost() };
+  await hosts.pve1.link.ask('update', [9901, '2', 'x', IDS[0]]);
+  const live = makeLive({ servers: { ids: () => Object.keys(hosts), link: (id) => hosts[id].link }, store: makeStore(folder(t)), retry: 5, name: () => 'app' });
+  t.after(() => live.close());
+  live.resume();
+  await until(() => live.sourceOf(IDS[0])?.server === 'pve1');
+  await assert.rejects(live.start('pve2', 'update', [9901, '2', 'x'], undefined, IDS[0]), { status: 409 });
+  assert.equal(hosts.pve2.ops.size, 0);
+});
