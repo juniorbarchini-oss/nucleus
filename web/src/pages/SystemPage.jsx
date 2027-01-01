@@ -178,7 +178,13 @@ export function SystemPage({ systemId, overview, version, user, navigate, onNoti
             >
               {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check now</>}
             </button>
-            {sys.restart && (
+            {st.kept.length > 0 && (
+          <Banner tone="info">
+            Debian did not install these because that would remove other packages: <span className="mono">{st.kept.join(', ')}</span>
+          </Banner>
+        )}
+
+        {sys.restart && (
               <button
                 type="button"
                 className="btn warn"
@@ -238,6 +244,12 @@ export function SystemPage({ systemId, overview, version, user, navigate, onNoti
             {st.error}
             {sys.triedAt ? ` (Tried ${fmtTime(sys.triedAt)}.)` : ''}
             {sys.checkedAt ? ' The list below comes from the last successful check.' : ''}
+          </Banner>
+        )}
+
+        {st.kept.length > 0 && (
+          <Banner tone="info">
+            Debian did not install these because that would remove other packages: <span className="mono">{st.kept.join(', ')}</span>
           </Banner>
         )}
 
@@ -329,6 +341,12 @@ export function SystemPage({ systemId, overview, version, user, navigate, onNoti
               : isAdmin
                 ? 'Package updates have not been read yet. Use Check now to read them.'
                 : 'Package updates have not been read yet.'}
+          />
+        ) : st.kept.length > 0 ? (
+          <EmptyState
+            icon={<Icon.Info />}
+            title={`${st.kept.length} not installed`}
+            message={`No other package updates are waiting on ${sys.name}. Last checked ${fmtTime(sys.checkedAt)}.`}
           />
         ) : (
           <EmptyState

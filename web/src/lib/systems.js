@@ -43,12 +43,17 @@ export function opBelongsToServer(op, entry) {
   return op.app?.host === entry.name;
 }
 
+export function systemKept(sys) {
+  return Array.isArray(sys?.kept) ? sys.kept.filter(Boolean) : [];
+}
+
 export function systemStatus(sys) {
   const op = Boolean(sys?.operation && !sys.operation.outcome);
   const running = Boolean(sys?.running);
   const checked = Boolean(sys?.checkedAt);
   const waiting = Number(sys?.waiting || 0);
   const security = Number(sys?.security || 0);
+  const kept = systemKept(sys);
   const hasRestart = Boolean(sys?.restart);
   const broken = Boolean(sys?.broken);
   const error = sys?.error || null;
@@ -93,6 +98,10 @@ export function systemStatus(sys) {
     key = 'updates';
     label = `${waiting} update${waiting === 1 ? '' : 's'}`;
     tone = '';
+  } else if (kept.length > 0) {
+    key = 'kept';
+    label = `${kept.length} not installed`;
+    tone = '';
   }
 
   return {
@@ -103,6 +112,7 @@ export function systemStatus(sys) {
     checked,
     waiting,
     security,
+    kept,
     hasRestart,
     broken,
     error,
@@ -117,6 +127,7 @@ export function systemStatus(sys) {
 export function systemCountParts(sys) {
   const waiting = Number(sys?.waiting || 0);
   const security = Number(sys?.security || 0);
+  const kept = systemKept(sys);
   const checked = Boolean(sys?.checkedAt);
   if (!checked && waiting === 0) {
     return {
@@ -143,7 +154,11 @@ export function systemCountParts(sys) {
     security: 0,
     checked,
     hasSecurity: false,
-    mainText: sys?.broken ? 'Unfinished update' : 'Up to date',
+    mainText: sys?.broken
+      ? 'Unfinished update'
+      : kept.length > 0
+        ? `${kept.length} not installed`
+        : 'Up to date',
     securityText: null,
   };
 }
@@ -191,15 +206,15 @@ export function systemsPendingCount(systems) {
 
 export function hasPendingSystemItems(systems) {
   if (!Array.isArray(systems)) return false;
-  return systems.some((s) => s && (Number(s.waiting || 0) > 0 || s.broken || s.restart || s.error || !s.checkedAt));
+  return systems.some(
+    (s) => s && (Number(s.waiting || 0) > 0 || systemKept(s).length > 0 || s.broken || s.restart || s.error || !s.checkedAt),
+  );
 }
 
+// Restart notice and button follow the live system state in overview; old op text stays as history.
 export function systemNeedsRestartAfterOp(op, sys) {
   if (!op || op.kind !== 'system-update' || op.outcome !== 'updated') return null;
-  if (sys?.restart) return true;
-  const detail = String(op.detail || '');
-  if (/was not restarted/i.test(detail)) return true;
-  if (/no restart is needed/i.test(detail)) return false;
+  if (sys) return Boolean(sys.restart);
   return null;
 }
 

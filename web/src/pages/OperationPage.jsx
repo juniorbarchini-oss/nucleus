@@ -379,27 +379,17 @@ export function OperationPage({ opId, overview, version, liveBus, user, navigate
         </section>
       )}
 
-      {isSystemUpdateOp && op.outcome === 'updated' && restartAfterUpdate === true && (
-        sysObj?.restart ? (
-          <div className="mb-12">
-            <SystemRestartBanner
-              system={sysObj}
-              version={version}
-              isAdmin={isAdmin}
-              busy={restarting}
-              onRestart={systemStatus(sysObj).canRestart ? () => { setRestartError(''); setRestartOpen(true); } : null}
-              onOpen={pageOfOp(op) ? () => navigate(pageOfOp(op)) : null}
-            />
-          </div>
-        ) : (
-          <Banner
-            tone="warn"
-            title={`${op.name || op.system} was not restarted`}
-            action={pageOfOp(op) && <button type="button" className="btn sm warn" onClick={() => navigate(pageOfOp(op))}>Open system</button>}
-          >
-            Packages were installed, but the system was not restarted automatically. Restart it to finish using the new version.
-          </Banner>
-        )
+      {isSystemUpdateOp && op.outcome === 'updated' && restartAfterUpdate === true && sysObj?.restart && (
+        <div className="mb-12">
+          <SystemRestartBanner
+            system={sysObj}
+            version={version}
+            isAdmin={isAdmin}
+            busy={restarting}
+            onRestart={systemStatus(sysObj).canRestart ? () => { setRestartError(''); setRestartOpen(true); } : null}
+            onOpen={pageOfOp(op) ? () => navigate(pageOfOp(op)) : null}
+          />
+        </div>
       )}
 
       {isSystemRestartOp && !op.outcome && isSystemSelfHost?.(op.system) && (

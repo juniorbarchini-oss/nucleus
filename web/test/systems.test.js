@@ -19,6 +19,7 @@ import {
   opBelongsToServer,
   systemAttentionItems,
   systemCountParts,
+  systemKept,
   systemNeedsRestartAfterOp,
   systemPath,
   systemPlaceLabel,
@@ -106,6 +107,20 @@ test('systemStatus and systemCountParts cover all states accurately', () => {
 
   // Security updates
   assert.equal(systemStatus({ running: true, checkedAt: 'x', waiting: 3, security: 1 }).tone, 'bad');
+
+  // Packages not installed (kept) when waiting is 0
+  const kept = systemStatus({ running: true, checkedAt: 'x', waiting: 0, kept: ['nginx'] });
+  assert.equal(kept.key, 'kept');
+  assert.equal(kept.label, '1 not installed');
+  assert.equal(kept.tone, '');
+  assert.deepEqual(kept.kept, ['nginx']);
+  assert.equal(systemCountParts({ running: true, checkedAt: 'x', waiting: 0, kept: ['nginx'] }).mainText, '1 not installed');
+  assert.equal(systemCountParts({ running: true, checkedAt: 'x', waiting: 0, kept: ['nginx', 'php'] }).mainText, '2 not installed');
+  assert.equal(systemStatus({ running: true, checkedAt: 'x', waiting: 0, kept: [] }).key, 'current');
+  assert.equal(systemStatus({ running: true, checkedAt: 'x', waiting: 0 }).key, 'current');
+  assert.deepEqual(systemKept({ kept: ['nginx', ''] }), ['nginx']);
+  assert.deepEqual(systemKept({}), []);
+  assert.equal(hasPendingSystemItems([{ running: true, checkedAt: 'x', waiting: 0, kept: ['nginx'] }]), true);
 });
 
 test('restart details, warnings, and post-update restart detection', () => {
@@ -121,10 +136,14 @@ test('restart details, warnings, and post-update restart detection', () => {
   const ctWarn = systemRestartWarning({ server: 'pve1', vmid: 104, name: 'link' });
   assert.equal(ctWarn.length, 1);
 
-  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'updated', detail: 'Everything was installed. link was not restarted: restart it.' }, null), true);
-  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'updated', detail: 'Everything was installed. No restart is needed.' }, null), false);
-  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'updated', detail: '' }, { restart: { asked: true } }), true);
-  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'failed', detail: '' }, null), null);
+  // Restart notice follows live system state in overview, not old op text
+  const oldUpdateAskingRestart = { kind: 'system-update', outcome: 'updated', detail: 'Everything was installed. link was not restarted: restart it.' };
+  assert.equal(systemNeedsRestartAfterOp(oldUpdateAskingRestart, { restart: { asked: true } }), true);
+  assert.equal(systemNeedsRestartAfterOp(oldUpdateAskingRestart, { restart: null }), false);
+  assert.equal(systemNeedsRestartAfterOp(oldUpdateAskingRestart, null), null);
+  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'updated', detail: 'Everything was installed. No restart is needed.' }, { restart: { asked: true } }), true);
+  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'updated', detail: 'Everything was installed. No restart is needed.' }, { restart: null }), false);
+  assert.equal(systemNeedsRestartAfterOp({ kind: 'system-update', outcome: 'failed', detail: '' }, { restart: { asked: true } }), null);
 });
 
 test('system operations format cleanly without app or vmid', () => {

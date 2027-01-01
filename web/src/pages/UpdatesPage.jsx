@@ -245,7 +245,7 @@ export function UpdatesPage({ overview, overviewError, user, version, onRefresh,
             >
               {checking ? <><Spinner size={14} /> Checking…</> : <><Icon.Refresh /> Check all</>}
             </button>
-            <span className="updates-check-hint">Includes {APP_NAME}</span>
+            <span className="updates-check-hint">Includes Debian systems and {APP_NAME}</span>
           </div>
         )}
       </div>
