@@ -59,7 +59,7 @@ export function makeDockerEngine({ hosts, live, held = () => false, now = Date.n
     lost: (host) => looked.delete(host),
     // The operation that an app is in, if there is one.
     operation: (host, name) => unfinished(host).find((op) => op.name === name || op.containers?.includes(name)) ?? null,
-    busy: (host) => unfinished(host).length > 0 || beginning.get(host) > 0,
+    busy: (host) => unfinished(host).length > 0 || beginning.get(host) > 0 || live.awaited(source(host)),
     // Asks the host too: after the console starts, it may not follow yet what runs there.
     working: async (host) => engine.busy(host) || (await hosts.link(host).hasProgram() && (await listOf(host)).some((op) => !op.outcome)),
     // {operations, errors: {host: text}}

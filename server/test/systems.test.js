@@ -188,6 +188,23 @@ test('the console that comes back goes on with what was running, also with its o
   assert.equal(again.systems.busy('hpbian'), false);
 });
 
+test('a container that took the number of another does not end its restart, and one that was never asked is not told as done', async (t) => {
+  const w = place(t);
+  await w.systems.look();
+  await w.systems.restart('lxc.boss.309', ID, 'pihole2');
+  w.guests = [{ vmid: 309, name: 'pihole2', uid: 'u9', running: true }];
+  await w.systems.look();
+  await until(() => w.systems.operation(ID).outcome);
+  assert.equal(w.systems.operation(ID).outcome, 'failed');
+  w.systems.close();
+  w.live.close();
+  w.store.write('system-operations', [{ id: 'abcdefghi3', kind: 'system-restart', system: 'docker.hpbian', uid: 'k', name: 'hpbian', created: new Date().toISOString(), step: 'restart', outcome: null, detail: '', events: [] }]);
+  const again = place(t, w);
+  again.systems.resume();
+  await until(() => again.systems.operation('abcdefghi3').outcome);
+  assert.match(again.systems.operation('abcdefghi3').detail, /Nothing was done/);
+});
+
 test('one that does not come back is told after a while', async (t) => {
   const w = place(t);
   await w.systems.look();
@@ -210,7 +227,9 @@ test('what waits stays while something is installed, and what is kept back is sa
   const before = w.calls.length;
   await w.systems.look(); // a check that could not be made is made again soon
   assert.ok(w.calls.slice(before).some((c) => c[0] === 'system-look' && c[3] === 'fresh'));
-  assert.equal(w.said.length, 1);
+  w.box.look = say('boot c-1', LIBC);
+  await w.systems.check();
+  assert.equal(w.said.length, 1); // it was told before
   w.box.state = 'ended 0';
   w.box.look = say('boot c-1', 'kept nginx');
   await w.systems.update('lxc.boss.309', ID);

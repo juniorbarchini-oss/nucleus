@@ -166,6 +166,8 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
     // An operation of another source: {link(), shape(op)}.
     follow: (id, from) => { track(id, from).catch(() => {}); },
     unfinished: (from) => [...known.values()].filter((e) => e.from === from && e.op && !e.op.outcome).map((e) => e.op),
+    // Followed, but what it is doing is not known yet.
+    awaited: (from) => [...known.values()].some((e) => e.from === from && !e.op),
     sourceOf: (id) => known.get(id)?.from ?? null,
     // Operations seen in the list of apps that nobody here started.
     notice(apps) {
