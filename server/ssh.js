@@ -19,6 +19,7 @@ const silent = (e) => `The host does not answer over SSH (${e.code || e.level ||
 export function connect({ host, port = 22, username = 'root', key, fingerprint, refused = 'The host no longer accepts the console\'s key. Install the program again in Settings.' }) {
   return new Promise((resolve, reject) => {
     const client = new ssh2.Client();
+    client.setMaxListeners(100); // one for each request at once: Node warns from 11 on
     let other = false;
     client.on('ready', () => resolve(client));
     client.on('error', (e) => {
