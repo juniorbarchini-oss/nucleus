@@ -6,6 +6,7 @@ your other machines.
 - **A page for each server**: CPU, memory, storage, its apps and what was done on it.
 - **Updates with one button**: it saves the app first, shows each step live, and goes back by itself if the new version does not work.
 - **Apps with a database** are stopped, saved and updated together with it.
+- **Debian updates**: what is waiting on your Docker hosts and in the Proxmox containers with a whole Debian inside, installed when you say so.
 - **Storage**: how much each app takes, and on which disk.
 - **Unused**: the images and volumes that nothing uses any more, removed only when you choose them.
 - **It updates itself**: it says when a new version is out, and one button installs it.
@@ -66,6 +67,25 @@ the host. The review says why. Network folders, shared ones and those over 5 GB 
 under Details.
 
 If the host loses power halfway, the console finishes or undoes the operation when it connects again.
+
+## Debian systems
+
+An image brings its own system. Your Docker hosts do not, nor do the Proxmox containers with a whole Debian or Ubuntu inside.
+**Updates → Debian systems** lists them, with the security updates in red. No agent is installed on them: the console
+enters the Docker hosts by SSH, and the containers through their Proxmox server. New containers appear by themselves.
+
+The lists of packages are read every 12 hours and with **Check all**. Nothing is installed until you press **Update**:
+
+1. A container gets a snapshot, so its storage must support them. It is removed after three days, or by the next update.
+   A Docker host gets none.
+2. The updates are installed with the log on screen. The work goes on even if the connection drops.
+3. If a restart is needed, the system says so until it is restarted. **Restart** asks for its name first. On a Docker
+   host, all its containers stop meanwhile, the console too if it runs there.
+
+Moving to another release, such as Debian 13 to 14, is not done from here. Proxmox VE itself is not updated either.
+
+With a Discord webhook in **Settings → Notifications**, you get one message when new security updates appear, and one
+when a new container is found.
 
 ## New versions of the console
 
@@ -159,6 +179,8 @@ While an app is being updated, do not change its container in Proxmox or with ot
 | `oci-console adopt <vmid> <tag> <digest>` | Records which image an existing container has (host only) |
 | `oci-console resolve <operation>` | Marks a `needs-attention` operation as solved (host only) |
 | `oci-console finish <operation>` | Ends a deletion that was cut and stayed in `needs-attention`, after checking again that it is the same container (host only) |
+| `oci-console systems` | Lists the containers with a whole Debian, each with its `uid` |
+| `oci-console system-look <vmid> <uid> [fresh]` | Shows the updates waiting in one; `fresh` reads the lists of packages again |
 | `oci-console recover` | Finishes interrupted operations. Runs at boot (host only) |
 
 ## Try it without a server
