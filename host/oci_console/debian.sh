@@ -10,10 +10,9 @@ busy() {
 	esac
 	return 1
 }
-# One request at a time, whoever asks.
-alone() {
-	exec 9>/run/nucleus-update.lock && flock -w 20 9 && ! busy && [ -z "$(find /run/nucleus-restarting -mmin -3 2>/dev/null)" ]
-}
+# One request at a time, whoever asks. It lasts until this script ends.
+turn() { exec 9>/run/nucleus-update.lock && flock -w "$1" 9; }
+free() { ! busy && [ -z "$(find /run/nucleus-restarting -mmin -3 2>/dev/null)" ]; }
 # Another one after each start: a container shares the kernel of its host, but not its first process.
 boot() {
 	echo "boot $(cat /proc/sys/kernel/random/boot_id)-$(sed 's/.*) //' /proc/1/stat | cut -d' ' -f20)"
@@ -34,7 +33,7 @@ look)
 	fi
 	(. /etc/os-release && echo "os $PRETTY_NAME")
 	boot
-	if busy; then
+	if busy || { [ "$2" = fresh ] && ! { turn 5 && free; }; }; then
 		echo busy
 	elif [ "$2" = fresh ]; then
 		said=$(apt-get -o DPkg::Lock::Timeout=60 -o APT::Update::Error-Mode=any update -qq 2>&1 >/dev/null) || echo "failed $(printf '%s\n' "$said" | grep -m1 '^E:' || echo 'The lists could not be read.')"
@@ -55,16 +54,13 @@ look)
 	echo end
 	;;
 update)
+	turn 60 || { echo busy; exit 0; }
 	# The same request twice starts it once.
 	if [ "$(cat "$folder/id" 2>/dev/null)" = "$2" ]; then
 		echo started
 		exit 0
 	fi
-	alone || { echo busy; exit 0; }
-	if [ "$(cat "$folder/id" 2>/dev/null)" = "$2" ]; then
-		echo started
-		exit 0
-	fi
+	free || { echo busy; exit 0; }
 	mkdir -p -m 700 "$folder" && rm -f "$folder/result" && : >"$folder/log" && echo "$2" >"$folder/id" || exit 1
 	# In a unit of its own: it goes on if the connection drops, and if it is Docker that is updated.
 	systemd-run --quiet --collect --unit="$unit" --description="Nucleus: updates of Debian" \
@@ -91,6 +87,8 @@ status)
 		echo "ended $(cat "$folder/result")"
 	elif busy; then
 		echo running
+	elif ! turn 5 || busy; then # it is only starting
+		echo running
 	elif [ -e "$folder/result" ]; then
 		echo "ended $(cat "$folder/result")"
 	else
@@ -100,7 +98,7 @@ status)
 	;;
 restart)
 	boot
-	alone || { echo busy; exit 0; }
+	turn 60 && free || { echo busy; exit 0; }
 	touch /run/nucleus-restarting
 	# A moment later, so that this answer arrives.
 	systemd-run --quiet --collect --on-active=2 systemctl reboot && echo restarting || rm -f /run/nucleus-restarting

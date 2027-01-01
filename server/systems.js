@@ -125,7 +125,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
 
   // Security updates are told once each, and again only if telling them failed.
   async function tell(id) {
-    const { uid, name, host, server, other, announced, broken } = known[id] ?? {};
+    const { uid, name, host, server, other, announced } = known[id] ?? {};
     if (!uid || other) return;
     const current = () => (known[id]?.uid === uid ? known[id] : {}); // the list may be another one after waiting for Discord
     const place = host ? '' : ` on ${proxmox().find((s) => s.id === server)?.name() ?? server}`;
@@ -138,7 +138,8 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
       const more = fresh.length > 15 ? ` and ${fresh.length - 15} more` : '';
       if (!await notify.tell(`🔴 **${name}**${place}: ${fresh.length} new security ${fresh.length === 1 ? 'update' : 'updates'} (${names}${more}).`)) return save();
     }
-    if (!broken) current().told = urgent.map(key); // those that were installed are forgotten
+    const one = current();
+    if (one.told) one.told = [...new Set([...(one.partial ? one.told : []), ...urgent.map(key)])]; // those that were installed are forgotten
     save();
   }
 
@@ -163,7 +164,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     else {
       const { failed, busy, updates, kept, ...rest } = seen;
       // While something is being installed, or was left halfway, what waits cannot be told: the last list stays.
-      Object.assign(one(), rest, { other: false }, seen.broken ? {} : { updates, kept }, fresh && !busy ? { triedAt: time(), error: failed, ...(failed ? {} : { checkedAt: time() }) } : {});
+      Object.assign(one(), rest, { other: false, partial: Boolean(busy || seen.broken || failed) }, busy || seen.broken ? {} : { updates, kept }, fresh && !busy ? { triedAt: time(), error: failed, ...(failed ? {} : { checkedAt: time() }) } : {});
     }
     save();
     await tell(id);
@@ -174,7 +175,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
 
   // An operation as `live` follows it: the log is read from where it was left.
   const sources = new Map();
-  const shape = ({ events: _e, boot: _b, system, ...op }) => ({ ...op, vmid: null, system, resolved: true });
+  const shape = ({ events: _e, boot: _b, uid: _u, asked: _a, system, ...op }) => ({ ...op, vmid: null, system, resolved: true });
   function finish(op, outcome, detail) {
     if (op.outcome) return;
     Object.assign(op, { outcome, detail });
@@ -208,7 +209,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
 
   const reading = new Map(); // operation -> how far its log was read, and what is left of a line
   async function installing(op) {
-    if (!known[op.system]) return finish(op, 'failed', 'That system is no longer here.');
+    if (known[op.system]?.uid !== op.uid) return finish(op, 'failed', 'That system is no longer here.');
     const at = reading.get(op.id) ?? { from: 1, rest: '', heard: now() };
     reading.set(op.id, at);
     if (at.from === 1) op.events.length = 1; // read again from the start after the console restarted
@@ -238,12 +239,14 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     if (state === 'unknown') return finish(op, 'failed', 'The update did not start.');
     const seen = await look(op.system, false, true);
     if (state !== 'ended 0') return finish(op, 'failed', state === 'cut' ? 'The update was interrupted. Update again to finish it.' : state === 'ended 99' ? 'Some lists of packages could not be read, so there may be more to install. The log says which.' : 'Debian could not install everything. The log says why.');
+    if (seen?.broken) return finish(op, 'failed', 'The installation was left halfway. Update again to finish it.');
     if (!seen) return finish(op, 'updated', `Everything was installed, but ${op.name} did not say whether it needs a restart. Check it again.`);
     if (seen.kept?.length) return finish(op, 'updated', `Installed, except what would remove other packages: ${seen.kept.join(', ')}.${seen.restart ? ` ${op.name} was not restarted.` : ''}`);
     finish(op, 'updated', seen.restart ? `Everything was installed. ${op.name} was not restarted: restart it to use the new version.` : 'Everything was installed. No restart is needed.');
   }
   async function restarting(op) {
-    if (!known[op.system]) return finish(op, 'failed', 'That system is no longer here.');
+    if (known[op.system]?.uid !== op.uid) return finish(op, 'failed', 'That system is no longer here.');
+    if (!op.asked) return finish(op, 'failed', 'The console stopped before asking for the restart. Nothing was done.');
     const before = op.boot;
     let boot = null;
     try {
@@ -258,7 +261,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
 
   function begin(id, kind, op, more = {}) {
     const one = good(id);
-    const made = { id: op, kind, system: id, name: one.name, created: time(), step: kind === 'system-update' ? 'install' : 'restart', outcome: null, detail: '', snapshot: null, ...more, events: [] };
+    const made = { id: op, kind, system: id, uid: one.uid, name: one.name, created: time(), step: kind === 'system-update' ? 'install' : 'restart', outcome: null, detail: '', snapshot: null, ...more, events: [] };
     made.events.push({ n: 1, t: time(), step: made.step, kind: 'step', text: '' });
     operations.push(made);
     keep();
@@ -278,10 +281,10 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     return one;
   }
   async function start(id, kind, op, action, more) {
-    const old = same(id, kind, op);
-    if (old) return { operation: old.id };
+    const { uid } = good(id);
     return turn(id, async () => {
       if (same(id, kind, op)) return { operation: op };
+      if (good(id).uid !== uid) throw new Problem(409, 'That number now belongs to another container. Look again.');
       const { host } = free(id);
       if (host && await working(host)) throw new Problem(409, `An app is being changed on ${host}. Try again when it ends.`);
       free(id); // nothing began while it was asked
@@ -305,7 +308,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
   }
 
   const shown = (id) => {
-    const { uid: _u, told: _t, announced: _a, boot: _b, updates = [], other: _o, ...one } = known[id];
+    const { uid: _u, told: _t, announced: _a, boot: _b, updates = [], other: _o, partial: _p, ...one } = known[id];
     const op = running(id);
     return { ...one, id, waiting: updates.length, security: updates.filter((u) => u.security).length, restart: one.restart ?? null, operation: op && shape(op) };
   };
@@ -342,7 +345,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
         // Without knowing this start, the next one could not be told from it.
         const seen = await talk(id).look(false).then(readSystem).catch(() => null);
         if (!seen?.boot) throw new Problem(409, `${made.name} does not answer. Nothing was done.`);
-        made.boot = seen.boot;
+        Object.assign(made, { boot: seen.boot, asked: true });
         keep();
         await talk(id).restart();
         return {};
