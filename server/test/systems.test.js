@@ -59,7 +59,10 @@ function place(t, { dir = folder(t), clock = { now: Date.now() }, webhook = true
     world.calls.push([verb, ...args]);
     if (world.silent) throw new Problem(503, 'The host does not answer.');
     if (verb === 'systems') return { systems: world.guests };
-    if (verb === 'system-look') return { text: world.box.look };
+    if (verb === 'system-look') {
+      if (world.hold) { world.held = true; await world.hold; }
+      return { text: world.box.look };
+    }
     if (verb === 'system-status') return { text: status(world.box, args[3]) };
     if (verb === 'system-update') return { snapshot: `nucleus-${args[2]}` };
     return {};
@@ -203,6 +206,34 @@ test('a container that took the number of another does not end its restart, and 
   again.systems.resume();
   await until(() => again.systems.operation('abcdefghi3').outcome);
   assert.match(again.systems.operation('abcdefghi3').detail, /Nothing was done/);
+});
+
+test('a list that could not be read does not make what was told new again', async (t) => {
+  const w = place(t);
+  await w.systems.look();
+  w.box.look = say('boot c-1', 'failed E: no network');
+  await w.systems.check();
+  w.box.look = say('boot c-1');
+  await w.systems.look(); // the same lists, without reading them again
+  w.box.look = say('boot c-1', LIBC);
+  await w.systems.check();
+  assert.equal(w.said.length, 1);
+});
+
+test('a restart goes only to the container that was confirmed', async (t) => {
+  const w = place(t);
+  await w.systems.look();
+  let answer;
+  w.hold = new Promise((done) => { answer = done; });
+  const restart = w.systems.restart('lxc.boss.309', ID, 'pihole2');
+  await until(() => w.held);
+  w.guests = [{ vmid: 309, name: 'other', uid: 'u9', running: true }];
+  const look = w.systems.look();
+  await until(() => w.systems.list().some((s) => s.name === 'other'));
+  w.hold = null;
+  answer();
+  await Promise.all([restart, look]);
+  assert.deepEqual(w.calls.filter((c) => c[0] === 'system-restart'), [['system-restart', 309, 'u1']]);
 });
 
 test('one that does not come back is told after a while', async (t) => {
