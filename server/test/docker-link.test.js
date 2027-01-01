@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { makeDockerLink } from '../docker/link.js';
-import { newKey, quote } from '../ssh.js';
-import { linkedDocker } from './fake-docker.js';
+import { connect, execute, newKey, quote } from '../ssh.js';
+import { fakeDocker, linkedDocker } from './fake-docker.js';
 
 const later = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -19,6 +19,20 @@ test('requests at once share the connection and each gets its own answer', async
   assert.deepEqual(await Promise.all([link.api('GET', '/containers/json', { query: { all: true } }), link.api('GET', '/containers/b/json'), link.api('GET', '/containers/a/json')]), [[{ Id: 'a' }], { n: 'b' }, { n: 'a' }]);
   assert.ok(seen.includes('GET /containers/json?all=true'));
   assert.equal(ssh.state.connections.size, 1);
+});
+
+test('many requests at once on a connection are not taken for a leak', async (t) => {
+  const { where } = await fakeDocker(t, {}, { commands: () => 'ok' });
+  const warnings = [];
+  const note = (w) => warnings.push(w.name);
+  process.on('warning', note);
+  t.after(() => process.off('warning', note));
+  const client = await connect({ ...where, host: where.address });
+  t.after(() => client.end());
+  const before = client.listenerCount('close');
+  await Promise.all(Array.from({ length: 30 }, () => execute(client, 'x', '')));
+  assert.deepEqual(warnings, []);
+  assert.equal(client.listenerCount('close'), before);
 });
 
 test('a body is sent as JSON and an empty answer is null', async (t) => {
