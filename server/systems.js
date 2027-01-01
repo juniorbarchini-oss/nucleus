@@ -164,7 +164,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     else {
       const { failed, busy, updates, kept, ...rest } = seen;
       // While something is being installed, or was left halfway, what waits cannot be told: the last list stays.
-      Object.assign(one(), rest, { other: false, partial: Boolean(busy || seen.broken || failed) }, busy || seen.broken ? {} : { updates, kept }, fresh && !busy ? { triedAt: time(), error: failed, ...(failed ? {} : { checkedAt: time() }) } : {});
+      Object.assign(one(), rest, { other: false, partial: Boolean(busy || seen.broken || failed || (!fresh && one().partial)) }, busy || seen.broken ? {} : { updates, kept }, fresh && !busy ? { triedAt: time(), error: failed, ...(failed ? {} : { checkedAt: time() }) } : {});
     }
     save();
     await tell(id);
@@ -237,6 +237,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     if (state === 'unknown' && now() - Date.parse(op.created) < START) return; // the request may still be on its way
     reading.delete(op.id);
     if (state === 'unknown') return finish(op, 'failed', 'The update did not start.');
+    if (state === 'ended 0') known[op.system].partial = false; // it read all the lists
     const seen = await look(op.system, false, true);
     if (state !== 'ended 0') return finish(op, 'failed', state === 'cut' ? 'The update was interrupted. Update again to finish it.' : state === 'ended 99' ? 'Some lists of packages could not be read, so there may be more to install. The log says which.' : 'Debian could not install everything. The log says why.');
     if (seen?.broken) return finish(op, 'failed', 'The installation was left halfway. Update again to finish it.');
@@ -259,9 +260,9 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     if (now() - Date.parse(op.created) > BACK) finish(op, 'failed', boot ? `${op.name} did not restart.` : `${op.name} did not come back. Look at it in Proxmox or on its screen.`);
   }
 
-  function begin(id, kind, op, more = {}) {
+  function begin(id, kind, op) {
     const one = good(id);
-    const made = { id: op, kind, system: id, uid: one.uid, name: one.name, created: time(), step: kind === 'system-update' ? 'install' : 'restart', outcome: null, detail: '', snapshot: null, ...more, events: [] };
+    const made = { id: op, kind, system: id, uid: one.uid, name: one.name, created: time(), step: kind === 'system-update' ? 'install' : 'restart', outcome: null, detail: '', snapshot: null, events: [] };
     made.events.push({ n: 1, t: time(), step: made.step, kind: 'step', text: '' });
     operations.push(made);
     keep();
@@ -280,7 +281,7 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
     if (!one.running) throw new Problem(409, `${one.name} is off.`);
     return one;
   }
-  async function start(id, kind, op, action, more) {
+  async function start(id, kind, op, action) {
     const { uid } = good(id);
     return turn(id, async () => {
       if (same(id, kind, op)) return { operation: op };
@@ -289,9 +290,10 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
       if (host && await working(host)) throw new Problem(409, `An app is being changed on ${host}. Try again when it ends.`);
       free(id); // nothing began while it was asked
       live.claim(op, source(id));
-      const made = begin(id, kind, op, more?.());
+      const there = talk(id); // this one until the end, whatever takes its number meanwhile
+      const made = begin(id, kind, op);
       try {
-        Object.assign(made, await action(made));
+        Object.assign(made, await action(made, there));
         keep();
       } catch (e) {
         // Without an answer it may have begun, so it is followed to find out.
@@ -335,19 +337,20 @@ export function makeSystems({ store, live, docker, proxmox, notify, taken = () =
       await round((one) => id === undefined || one === id);
       return this.list();
     },
-    update: (id, op) => start(id, 'system-update', op, async () => {
-      const { snapshot = null } = await talk(id).update(op);
+    update: (id, op) => start(id, 'system-update', op, async (_made, there) => {
+      const { snapshot = null } = await there.update(op);
       return { snapshot };
     }),
     async restart(id, op, confirm) {
       if (confirm !== good(id).name) throw new Problem(400, `Type the name, ${good(id).name}, to restart it.`);
-      return start(id, 'system-restart', op, async (made) => {
+      return start(id, 'system-restart', op, async (made, there) => {
+        if (made.name !== confirm) throw new Problem(409, 'The name changed. Look again.');
         // Without knowing this start, the next one could not be told from it.
-        const seen = await talk(id).look(false).then(readSystem).catch(() => null);
+        const seen = await there.look(false).then(readSystem).catch(() => null);
         if (!seen?.boot) throw new Problem(409, `${made.name} does not answer. Nothing was done.`);
         Object.assign(made, { boot: seen.boot, asked: true });
         keep();
-        await talk(id).restart();
+        await there.restart();
         return {};
       });
     },
