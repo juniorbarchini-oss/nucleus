@@ -175,6 +175,9 @@ def pct(args):
             die(f"CT {vmid} not running", 255)
         if fault("shell"):
             die('lxc-attach: Failed to exec "/bin/sh"', fault("shell"))
+        if fault("inside"):  # really, on this computer
+            sys.stdout.flush()
+            sys.exit(subprocess.run(args[args.index("--") + 1:]).returncode)
     elif verb == "df":
         if not ct.flag.exists():
             die("CT is not running")

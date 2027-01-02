@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeAgents } from './agents.js';
 import { makeAuth } from './auth.js';
 import { makeConsole } from './console.js';
 import { Problem } from './errors.js';
-import { HEADERS, checkWrite, hostAllowed, readJson } from './guard.js';
+import { HEADERS, checkWrite, hostAllowed, readJson, sameOrigin } from './guard.js';
+import { makeMcp } from './mcp.js';
 import { makeStore } from './store.js';
 import { attachConsole } from './term.js';
 
@@ -41,6 +43,11 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
   route('PUT', '/api/users/:name', 'admin', ({ params, body }) => auth.changeUser(params.name, body));
   route('DELETE', '/api/users/:name', 'admin', ({ user, params }) => auth.removeUser(user, params.name));
 
+  const agents = makeAgents({ store });
+  route('GET', '/api/agents', 'admin', () => agents.list());
+  route('POST', '/api/agents', 'admin', ({ body }) => agents.create(body));
+  route('DELETE', '/api/agents/:id', 'admin', ({ params }) => agents.remove(params.id));
+
   extend({ route }, { store, auth });
 
   function send(res, status, value, headers = {}) {
@@ -50,13 +57,22 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
   }
 
   async function api(req, res, url) {
-    const from = req.socket.remoteAddress;
     const reading = req.method === 'GET';
-    const here = routes.map((r) => ({ ...r, found: r.match.exec(url.pathname) })).filter((r) => r.found);
-    const hit = here.find((r) => r.method === req.method);
-    if (!hit) throw new Problem(here.length ? 405 : 404, 'There is nothing here.');
+    const hit = find(req.method, url);
     if (!reading) checkWrite(req);
-    const user = auth.user(req);
+    const value = await perform(hit, { req, res, url, user: auth.user(req), from: req.socket.remoteAddress, read: () => (reading ? {} : readJson(req)) });
+    if (value !== undefined) send(res, 200, value); // undefined: the handler answers by itself
+  }
+
+  function find(method, url) {
+    const here = routes.map((r) => ({ ...r, found: r.match.exec(url.pathname) })).filter((r) => r.found);
+    const hit = here.find((r) => r.method === method);
+    if (!hit) throw new Problem(here.length ? 405 : 404, 'There is nothing here.');
+    return hit;
+  }
+
+  // The same for a page and for an agent: the role, the work, and the line in the log.
+  async function perform(hit, { req, res, url, user, from, read }) {
     if (hit.role && !user) throw new Problem(401, 'Sign in first.');
     if (hit.role && RANK[user.role] < RANK[hit.role]) throw new Problem(403, 'Your account can only look.');
     let params;
@@ -66,16 +82,32 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
       throw new Problem(400, 'The address is not valid.');
     }
     const audit = (outcome) => {
-      if (!reading) log({ t: new Date().toISOString(), change: `${req.method} ${hit.path}`, ...params, user: user?.name, from, outcome });
+      if (hit.method !== 'GET') log({ t: new Date().toISOString(), change: `${hit.method} ${hit.path}`, ...params, user: user?.name, from, outcome });
     };
     try {
-      const value = await hit.handler({ req, res, url, params, user, body: reading ? {} : await readJson(req) });
+      const value = await hit.handler({ req, res, url, params, user, body: await read() });
       audit('ok');
-      if (value !== undefined) send(res, 200, value); // undefined: the handler answers by itself
+      return value;
     } catch (e) {
       audit(e.status ? `refused (${e.status})` : 'failed');
       throw e;
     }
+  }
+
+  const mcp = makeMcp({
+    agents,
+    perform({ method, path: where, body = {}, user, from }) {
+      const url = new URL(where, 'http://console');
+      return perform(find(method, url), { url, user, from, read: () => body });
+    },
+  });
+  async function agent(req, res) {
+    if (!sameOrigin(req)) throw new Problem(403, 'Request blocked: it did not come from this console.'); // agents send no Origin
+    if (req.method !== 'POST') throw new Problem(405, 'Agents talk to this address with POST.');
+    const [status, body] = await mcp.handle(req, () => readJson(req, { list: true }));
+    if (body) return send(res, status, body, status === 401 ? { 'WWW-Authenticate': 'Bearer realm="nucleus"' } : {});
+    res.writeHead(status, HEADERS);
+    return res.end();
   }
 
   function page(req, res, url) {
@@ -94,6 +126,7 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
       if (!hostAllowed(req, allowedHosts)) throw new Problem(421, 'This name is not allowed. Add it to ALLOWED_HOSTS.');
       const url = new URL(req.url, 'http://console');
       if (url.pathname.startsWith('/api/')) await api(req, res, url);
+      else if (url.pathname === '/mcp') await agent(req, res);
       else page(req, res, url);
     } catch (e) {
       if (!e.status) console.error(e);

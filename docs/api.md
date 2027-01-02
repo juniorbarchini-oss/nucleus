@@ -17,6 +17,16 @@ JSON over HTTP. Every write needs the headers `Content-Type: application/json` a
 
 Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the text. `429`: locked for a while. `503`: something does not answer.
 
+## AI agents *admin*
+
+| Request | Answer |
+|---|---|
+| `GET /api/agents` | `{tokens: [{id, name, created, lastUsed}], activity: [{at, agent, tool, target, error}]}`. Times are in milliseconds here, and `lastUsed` may be up to an hour old, or `null`. `activity` has the last 200 changes that agents asked for, newest first; `error` is `null` when it was accepted |
+| `POST /api/agents` `{name}` | `{id, name, created, lastUsed, token}`. The only time that `token` is given. `400` if the name is taken or not valid |
+| `DELETE /api/agents/:id` | The same as `GET`. The token stops working at once |
+
+`POST /mcp` is the Model Context Protocol, with `Authorization: Bearer <token>`: JSON-RPC 2.0, one JSON answer, no streams and no sessions. `tools/list` describes each tool. They make the requests of this page as an admin called `agent:<name>`. A token is good for nothing else.
+
 ## Version
 
 | Request | Answer |
@@ -82,6 +92,7 @@ Each server has an `id` that never changes, made from its first name: letters, n
 | `GET /api/servers/:server/apps/:vmid/tags` *admin* | `{tags: [text]}`, newest first. A registry slower than 5 seconds gives the last list that was read, or `503` if there is none yet: the reading goes on |
 | `GET /api/servers/:server/apps/:vmid/check?tag=` *admin* | `{vmid, tag, digest, update, problems: [{code, message}]}`. An empty list means it can be updated |
 | `POST /api/servers/:server/apps/:vmid/power` `{action}` *admin* | `{ok}`. `start`, `shutdown`, `stop`, `reboot` |
+| `POST /api/servers/:server/apps/:vmid/execute` `{command, timeout?}` *admin* | `{vmid, code, output, cut}`. Runs it with `/bin/sh` as root inside an app that is on, for 60 seconds or up to 300. Both outputs together, 64 KiB at most (`cut`). Values of its variables that look like secrets are `***` |
 | `GET /api/servers/:server/apps/:vmid/backups` *admin* | `{backups: [{volid, time, tag, digest}]}`, newest first |
 | `GET /api/servers/:server/apps/:vmid/variables` *admin* | `{revision, env: {NAME: value}, image: [NAME]}`. `image`: names that come from the image |
 | `GET /api/servers/:server/candidates` *admin* | `{candidates: [{vmid, name, ip, data_paths, allowed}]}` |

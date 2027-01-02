@@ -6,7 +6,7 @@ Nucleus is released under the [MIT license](LICENSE). It stands on the work of t
 
 ### Tandem
 
-[Tandem](https://github.com/serversathome/tandem), by Servers@Home. Adapted from it: `server/auth.js`, `server/guard.js`, `server/term.js`,
+[Tandem](https://github.com/serversathome/tandem), by Servers@Home. Adapted from it: `server/auth.js`, `server/guard.js`, `server/term.js`, `server/agents.js`, `server/mcp.js`,
 the check for new versions in `server/version.js`, the release workflow in `.github/workflows/release.yml`, and parts of
 the colors and base styles in `web/src/styles/app.css`.
 

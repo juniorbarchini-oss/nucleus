@@ -79,6 +79,12 @@ export function proxmoxRoutes(route, find) {
     s.apps.changed(Number(params.vmid));
     return { ok: true };
   });
+  // One command inside, for the agents. The host covers the secrets of the app in what it says.
+  on('POST', 'apps/:vmid/execute', 'admin', (s, { params, body: { command, timeout = 60 } }) => {
+    if (typeof command !== 'string' || !command.trim() || command.length > 16000) throw new Problem(400, 'The command is not valid.');
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300) throw new Problem(400, 'The time for the command must be between 1 and 300 seconds.');
+    return s.link().execute(good('vmid', params.vmid), { command, timeout });
+  });
   on('GET', 'apps/:vmid/backups', 'admin', (s, { params }) => s.ask('backups', [good('vmid', params.vmid)]));
   on('GET', 'apps/:vmid/variables', 'admin', (s, { params }) => s.ask('variables', [good('vmid', params.vmid)]));
   on('GET', 'candidates', 'admin', (s) => s.ask('candidates'));
