@@ -90,6 +90,34 @@ test('what creates or deletes says that the person must agree, and accounts and 
   }
 });
 
+test('no name leads to another address, such as the accounts', async (t) => {
+  const c = await withServer(t);
+  const one = await agent(c);
+  for (const app of ['docker:..:users', 'docker:..:agents', 'docker:.:users', 'docker:..:..', 'docker:%2e%2e:users', 'docker:../..:api', 'oci:..:users', 'docker:x:../../users', 'docker:x:a?b#c', 'docker:\\..:users']) {
+    for (const tool of ['app_details', 'app_logs', 'list_backups', 'app_versions']) {
+      const said = await one.use(tool, { app });
+      assert.ok(said.error, `${tool} ${app}`);
+      assert.ok(!/twoFactor|lastUsed|activity/.test(JSON.stringify(said)), `${tool} ${app}`);
+    }
+  }
+  for (const [tool, args] of [['system_details', { system: '..' }], ['operation', { id: '../users' }], ['operation', { id: '..' }], ['list_unused', { host: '..' }], ['list_importable', { server: '..' }], ['remove_server', { server: 'docker:..', confirm: 'docker:..' }], ['cancel_queued_update', { id: '..' }]]) assert.ok((await one.use(tool, args)).error, tool);
+});
+
+test('a token that is removed stops at once, also in the middle of a request', async (t) => {
+  const c = await withServer(t);
+  const one = await agent(c);
+  let open;
+  const gate = new Promise((done) => { open = done; });
+  c.answers.tags = async () => { await gate; return { tags: ['1'] }; };
+  const use = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  const answer = one.send([use(1, 'app_versions', { app: 'oci:pve1:9901' }), use(2, 'power_app', { app: 'oci:pve1:9901', action: 'stop' })]);
+  await new Promise((done) => setTimeout(done, 300));
+  await c.api('DELETE', `/api/agents/${one.id}`);
+  open();
+  assert.equal((await answer).status, 401);
+  assert.ok(!c.pve.seen.some((s) => s.method === 'POST'));
+});
+
 test('the arguments are checked before anything is asked', () => {
   const schema = { type: 'object', properties: { app: { type: 'string' }, n: { type: 'integer', minimum: 1, maximum: 5 }, list: { type: 'array', items: { type: 'string' } }, way: { type: 'string', enum: ['a', 'b'] }, env: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['app'], additionalProperties: false };
   assert.equal(misfit(schema, { app: 'x', n: 5, list: ['y'], way: 'a', env: { A: '1' } }), null);
@@ -103,10 +131,10 @@ test('an agent sees the apps and their details, without secrets', async (t) => {
   const { apps, problems } = await one.use('list_apps');
   assert.deepEqual([apps[0].id, apps[0].name, apps[0].version, problems], ['oci:pve1:9901', 'lab', '1', []]);
   assert.equal((await one.use('app_details', { app: 'lab' })).id, 'oci:pve1:9901');
-  c.answers.apps = () => ({ apps: [{ ...c.lab, health: { type: 'http', url: 'http://192.0.2.9/api?key=hunter22' } }], only: null });
+  c.answers.apps = () => ({ apps: [{ ...c.lab, health: { type: 'http', url: 'http://192.0.2.9/hunter22?key=hunter22' } }], only: null });
   await one.use('power_app', { app: 'lab', action: 'restart' }); // so that it is read again
   const seen = await one.use('app_details', { app: 'oci:pve1:9901' });
-  assert.equal(seen.health.url, 'http://192.0.2.9/api?***');
+  assert.deepEqual(seen.health, { type: 'http', address: 'http://192.0.2.9' });
   const variables = await one.use('list_variables', { app: 'lab' });
   assert.deepEqual(variables, { variables: [{ name: 'A', from_image: false }] });
   assert.ok(!JSON.stringify([apps, seen, variables]).includes('hunter22'));
@@ -129,6 +157,10 @@ test('an update is the one that was reviewed, by the agent that reviewed it, onc
   await new Promise((ok) => setTimeout(ok, 100));
   assert.deepEqual(c.got.find(([v]) => v === 'update')[1], ['9901', '2', DIGEST, done.operation]);
   assert.match((await one.use('update_app', { app: 'lab', review: seen.review })).error, /not valid any more/);
+  const old = await one.use('review_update', { app: 'lab', version: '2' });
+  c.lab.uid = 'u2'; // the number is of another container now
+  await c.api('POST', '/api/servers/pve1/apps/9901/power', { action: 'reboot' });
+  assert.match((await one.use('update_app', { app: 'lab', review: old.review })).error, /changed since the review/);
   c.answers.check = () => ({ vmid: 9901, tag: '3', digest: DIGEST, update: true, problems: [{ code: 'space', message: 'There is no room.' }] });
   const blocked = await one.use('review_update', { app: 'lab', version: '3' });
   assert.deepEqual([blocked.review, blocked.problems], [null, ['There is no room.']]);
@@ -192,10 +224,16 @@ test('every change is noted with the name of the agent', async (t) => {
   await one.use('list_apps');
   await one.use('power_app', { app: 'lab', action: 'restart' });
   await one.use('power_app', { app: 'nothing', action: 'stop' });
-  const { activity } = (await c.api('GET', '/api/agents')).body;
+  c.answers.exec = () => ({ vmid: 9901, code: 0, output: '', cut: false });
+  await one.use('run_command', { app: 'lab', command: 'PASS=hunter22 login' });
+  await one.use('run_command', { app: 'lab', command: 'cat /etc/hunter22' });
+  const { activity: all } = (await c.api('GET', '/api/agents')).body;
+  assert.deepEqual(all.slice(0, 2).map((a) => a.target), ['lab: cat', 'lab: a command']);
+  assert.ok(!JSON.stringify([all, c.logs, c.store.read('agents')]).includes('hunter22'));
+  const activity = all.slice(2);
   assert.deepEqual(activity.map(({ agent: who, tool, target, error }) => [who, tool, target, error]), [
     ['Claude', 'power_app', 'nothing stop', 'There is no app called nothing. Look at list_apps.'], ['Claude', 'power_app', 'lab restart', null]]);
-  assert.deepEqual(c.logs.map((l) => [l.change, l.user, l.outcome]), [['POST /api/servers/:server/apps/:vmid/power', 'agent:Claude', 'ok']]);
+  assert.deepEqual(c.logs.slice(0, 1).map((l) => [l.change, l.user, l.outcome]), [['POST /api/servers/:server/apps/:vmid/power', 'agent:Claude', 'ok']]);
 });
 
 test('an operation is waited for, also while it is in the queue', async () => {
@@ -211,6 +249,15 @@ test('an operation is waited for, also while it is in the queue', async () => {
   assert.equal((await tool.run({ id: op.id }, { ask })).step, 'waiting');
   const seen = await tool.run({ id: op.id, wait: 5 }, { ask });
   assert.deepEqual([seen.app, seen.outcome, seen.log], ['oci:pve1:9901', 'updated', ['4 [sync] Copied.']]);
+});
+
+test('an update that somebody already asked for is the one that is followed', async () => {
+  const tools = new Map(makeTools().map((x) => [x.name, x]));
+  const queue = [{ id: 'aaaaaaaaaa', server: 'pve1', vmid: 9901, tag: '2', state: 'running' }, { id: 'bbbbbbbbbb', server: 'pve1', vmid: 9901, tag: '3', state: 'waiting' }];
+  const ask = async (method, path) => (path === '/api/queue' ? { queue } : path.includes('/check') ? { tag: '3', digest: DIGEST, update: true, problems: [] } : { uid: 'u', name: 'lab', digest: 'd', tag: '1' });
+  const use = (name, args) => tools.get(name).run({ app: 'oci:pve1:9901', ...args }, { ask, agent: 'one' });
+  const { review } = await use('review_update', { version: '3' });
+  assert.deepEqual(await use('update_app', { review }), { operation: 'bbbbbbbbbb', state: 'waiting' });
 });
 
 // The tools of Docker, with the answers of docs/api.md.
@@ -262,14 +309,18 @@ test('only what was seen as unused is removed, with the revision of that look', 
 });
 
 test('a server is added with the identity that was looked at, and the look lasts until the command is run', async () => {
-  const d = docker({ 'POST /api/docker/hosts/probe': { hostKey: 'SHA256:x', name: 'edge', publicKey: 'ssh-ed25519 A', command: 'sudo ...' }, 'POST /api/docker/hosts': Object.assign(new Error('Run the command there first.'), { status: 409 }) });
+  const d = docker({ 'POST /api/docker/hosts/probe': { hostKey: 'SHA256:x', name: 'edge', publicKey: 'ssh-ed25519 A', command: 'sudo ...' }, 'POST /api/docker/hosts': Object.assign(new Error('The host no longer accepts the console\'s key.'), { status: 503 }) });
   const seen = await d.use('look_at_new_server', { kind: 'docker', address: '192.0.2.7' });
   assert.deepEqual([seen.identity, seen.command, seen.suggested_name], ['SHA256:x', 'sudo ...', 'edge']);
   await assert.rejects(d.use('connect_server', { look: seen.look }), /how to call/);
-  await assert.rejects(d.use('connect_server', { look: seen.look, name: 'edge' }), /Run the command/);
+  await assert.rejects(d.use('connect_server', { look: seen.look, name: 'edge' }), /no longer accepts/);
   d.answers['POST /api/docker/hosts'] = { name: 'edge' };
   assert.deepEqual(await d.use('connect_server', { look: seen.look, name: 'edge' }), { name: 'edge' });
   assert.deepEqual(d.sent.at(-1)[2], { address: '192.0.2.7', port: 22, hostKey: 'SHA256:x', publicKey: 'ssh-ed25519 A', name: 'edge' });
+  const taken = await d.use('look_at_new_server', { kind: 'docker', address: '192.0.2.7' });
+  d.answers['POST /api/docker/hosts'] = Object.assign(new Error('That machine is already here.'), { status: 409 });
+  await assert.rejects(d.use('connect_server', { look: taken.look, name: 'edge' }), /already here/);
+  await assert.rejects(d.use('connect_server', { look: taken.look, name: 'edge' }), /not valid any more/);
   await assert.rejects(d.use('remove_server', { server: 'docker:edge', confirm: 'edge' }), /Repeat docker:edge/);
   await d.use('remove_server', { server: 'docker:edge', confirm: 'docker:edge' });
   assert.deepEqual(d.sent.at(-1).slice(0, 2), ['DELETE', '/api/docker/hosts/edge']);

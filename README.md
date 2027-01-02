@@ -101,8 +101,9 @@ claude mcp add --transport http nucleus http://<address>:8090/mcp --header "Auth
 commands inside OCI apps. Give it only to agents that you would let do that. Three things are different:
 
 - Accounts and tokens cannot be seen or changed.
-- The values of variables are not given. A new secret is made by Nucleus, and you read it in the page of the app. Logs and
-  files inside an app may still have secrets: only the values of its own variables are covered in the output of a command.
+- The values of variables are not given. A new secret is made by Nucleus, and you read it in the page of the app. In logs
+  and in the output of a command, only the values of variables with names such as `PASSWORD` or `TOKEN` are covered: other
+  secrets may still be there, and a shell can always find them.
 - Tools that create or delete say that the agent must ask you first, every time. **This is an instruction to the agent, not a
   lock**: Nucleus cannot know what you answered.
 

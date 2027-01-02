@@ -237,7 +237,7 @@ test('the program of the host switches a container, and Docker itself where it c
 
 // The console without a Proxmox server, over the real SSH link.
 async function consoleWith(t) {
-  const fake = await fakeDocker(t, { ...answers(), [`GET /containers/${id(1)}/logs`]: (url) => frame(1, Buffer.from(`${url.searchParams.get('tail')}\n`)) }, { commands: (text) => (text.includes('find_spec') ? 'no\n' : text.includes('from=') ? 'from 192.0.2.6\n' : text.includes("'review'") ? `${JSON.stringify({ name: 'pihole', asked: text.split(' ').slice(-3).join(' '), problems: [] })}\n` : text.includes("'recover'") ? '{"operations": []}\n' : text.startsWith("'sh' '-c' 'set -eu") ? '' : '1\n') });
+  const fake = await fakeDocker(t, { ...answers(), [`GET /containers/${id(1)}/logs`]: (url) => frame(1, Buffer.from(`${url.searchParams.get('tail') === '9' ? `it is ${SECRET}!` : url.searchParams.get('tail')}\n`)) }, { commands: (text) => (text.includes('find_spec') ? 'no\n' : text.includes('from=') ? 'from 192.0.2.6\n' : text.includes("'review'") ? `${JSON.stringify({ name: 'pihole', asked: text.split(' ').slice(-3).join(' '), problems: [] })}\n` : text.includes("'recover'") ? '{"operations": []}\n' : text.startsWith("'sh' '-c' 'set -eu") ? '' : '1\n') });
   const logs = [];
   let parts;
   const c = await start(t, { log: (l) => logs.push(l), extend: (app, given) => { parts = makeConsole(app, { ...given, tick: 20, docker: { hosts: { nameOf: async () => 'services' } } }); }, docker: () => parts.docker() });
@@ -267,6 +267,8 @@ test('Docker works without a Proxmox server', async (t) => {
   const usage = await c.api('GET', '/api/usage');
   assert.ok(usage.body.groups.some((g) => g.where === 'services'));
   assert.deepEqual((await c.api('GET', '/api/docker/services/pihole/logs?lines=7')).body, { lines: [{ t: null, stream: 'stdout', text: '7' }] });
+  const said = async (more) => (await c.api('GET', `/api/docker/services/pihole/logs?lines=9${more}`)).body.lines[0].text;
+  assert.deepEqual([await said(''), await said('&covered=1')], [`it is ${SECRET}!`, 'it is ***!']);
   for (const bad of ['0', '2001', 'x', '-1']) assert.equal((await c.api('GET', `/api/docker/services/pihole/logs?lines=${bad}`)).status, 400);
   assert.equal((await c.api('POST', '/api/docker/services/pihole/power', { action: 'restart' })).status, 200);
   assert.ok(!(text + JSON.stringify(c.logs)).includes('PRIVATE'));

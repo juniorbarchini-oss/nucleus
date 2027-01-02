@@ -88,14 +88,18 @@ export function makeMcp({ agents, perform, now = Date.now }) {
     tools: listed,
     // Gives [status, body]. Without a body, nothing was asked.
     async handle(req, read) {
-      const agent = agents.of(req);
-      if (!agent) return [401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Nucleus needs a token. A person makes it in Settings, AI agents, and it goes as "Authorization: Bearer <token>".' } }];
+      const refused = [401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Nucleus needs a token. A person makes it in Settings, AI agents, and it goes as "Authorization: Bearer <token>".' } }];
+      if (!agents.of(req)) return refused;
       if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) throw new Problem(415, 'Send JSON.');
       const body = await read();
       const messages = Array.isArray(body) ? body : [body];
       if (!messages.length || messages.length > BATCH) throw new Problem(400, 'The request is not valid.');
       const answers = [];
-      for (const message of messages) answers.push(await one(message, agent, req.socket.remoteAddress));
+      for (const message of messages) {
+        const agent = agents.of(req); // each time: the token may have been removed meanwhile
+        if (!agent) return refused;
+        answers.push(await one(message, agent, req.socket.remoteAddress));
+      }
       const said = answers.filter(Boolean);
       return said.length ? [200, Array.isArray(body) ? said : said[0]] : [202];
     },

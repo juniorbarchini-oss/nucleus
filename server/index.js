@@ -98,6 +98,8 @@ export function makeApp({ store, auth, allowedHosts = [], web = path.join(HERE, 
     agents,
     perform({ method, path: where, body = {}, user, from }) {
       const url = new URL(where, 'http://console');
+      // Nothing in a name can lead somewhere else, and these are never for an agent.
+      if (url.pathname !== where.split('?')[0] || /^\/api\/(users|agents|account|login|logout|setup|state|live|notifications)\b/.test(url.pathname)) throw new Problem(400, 'A value of the request is not valid.');
       return perform(find(method, url), { url, user, from, read: () => body });
     },
   });

@@ -4,7 +4,7 @@ import json
 import os
 import unittest.mock
 
-from oci_console import cli, inside
+from oci_console import cli, inside, ops
 from tests.fake_host import VMID, HostCase
 
 
@@ -41,9 +41,25 @@ echo "it's"; echo '$(nothing)'""")["output"].splitlines()[-1], "$(nothing)")
         self.assertEqual(answer["output"], "it is ***\n9000\n")
         self.assertNotIn("hunter22", json.dumps(self.ask("echo hunter22; sleep 30", timeout=1)))
 
+    def test_the_command_is_in_no_list_of_processes(self):
+        answer = self.ask("marker=abc; tr '\\0' ' ' < /proc/$PPID/cmdline; tr '\\0' ' ' < /proc/$$/cmdline")
+        self.assertEqual(answer["code"], 0)
+        self.assertNotIn("marker", answer["output"])
+
     def test_a_long_output_is_cut(self):
         answer = self.ask("yes 0123456789", timeout=20)
         self.assertEqual((len(answer["output"]), answer["cut"]), (inside.MOST, True))
+        answer = self.ask("yes ñandú", timeout=20)
+        self.assertLessEqual(len(answer["output"].encode()), inside.MOST)
+        self.assertNotIn(chr(0xFFFD), answer["output"])
+
+    def test_a_secret_at_the_cut_is_covered(self):
+        answer = self.ask(f"head -c {inside.MOST - 3} /dev/zero | tr '\\0' x; echo hunter22")
+        self.assertEqual(answer["output"][-6:], "xxx***")
+
+    def test_not_while_an_operation_is_working_on_it(self):
+        ops.Operation.create(self.host.state, VMID, "update", {"name": "demo"}, "abcdefghij")
+        self.assertIn("did not finish", self.ask("true")["error"])
 
     def test_a_command_that_does_not_end_is_stopped(self):
         self.assertIn("did not end in 1 seconds", self.ask("sleep 30", timeout=1)["error"])

@@ -7,7 +7,10 @@ const HOUR = 3600e3;
 const REVIEWS = 200;
 const PARTS = 40; // of each server, in the list of what takes room
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz234567';
-const enc = encodeURIComponent;
+// A part of an address. Dots alone would lead to another one.
+const enc = (value) => (/^\.*$/.test(value) ? no('A value of the request is not valid.') : encodeURIComponent(value));
+// The person had not run the command on the new server yet, or the name was not a good one: nothing was done.
+const NOT_YET = /accepts? the (console's )?key|is not the one shown here|^The name must/;
 const MB = (bytes) => (typeof bytes === 'number' ? Math.round(bytes / 2 ** 20) : null);
 const GB = (bytes) => (typeof bytes === 'number' ? Math.round(bytes / 2 ** 30 * 10) / 10 : null);
 const percent = (share) => (typeof share === 'number' ? Math.round(share * 1000) / 10 : null);
@@ -89,6 +92,11 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
     files_lost: review.changed, containers: review.services?.map((s) => s.container), stopped_meanwhile: review.helpers?.map((s) => s.container),
     problems: review.problems.map((p) => p.message), ...known,
   });
+  // Which container it is and what it has. A number may belong to another one later.
+  const stateOf = (app) => `${app.uid ?? ''} ${app.name} ${app.digest ?? ''}`;
+  async function same(ask, app, was) {
+    if (stateOf(await ask('GET', app.path)) !== was) no('The app changed since the review. Review it again.', 409);
+  }
   const accept = (review) => ({ outside: [...new Set(review.outside.map((f) => f.source))], changed: review.changed });
 
   const tools = [
@@ -123,8 +131,8 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       async run({ app }, { ask }) {
         const one = await findApp(ask, app);
         const { spark: _s, ...seen } = await ask('GET', one.path);
-        // The address of a check may carry a key.
-        return { id: one.id, ...seen, ...(seen.health?.url ? { health: { ...seen.health, url: seen.health.url.replace(/\?.*/s, '?***') } } : {}) };
+        // The address of a check may carry a key, in any part of it.
+        return { id: one.id, ...seen, ...(seen.health?.url ? { health: { type: 'http', address: new URL(seen.health.url).origin } } : {}) };
       },
     },
     {
@@ -137,11 +145,11 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
     },
     {
       name: 'app_logs', schema: fields({ app: APP, lines: whole('How many of the last lines, 100 if not said', 1, 2000) }, ['app']),
-      description: 'The last lines that a Docker app wrote. They may have passwords: never repeat one. For an OCI app, use run_command to read its files.',
+      description: 'The last lines that a Docker app wrote. Values of its variables with names such as PASSWORD or TOKEN come as ***, but there may be others: never repeat one. For an OCI app, use run_command to read its files.',
       async run({ app, lines = 100 }, { ask }) {
         const one = await findApp(ask, app);
         if (one.oci) no('Nucleus has no log of an OCI app. Read its files with run_command.', 409);
-        const said = await ask('GET', `${one.path}/logs?lines=${lines}`);
+        const said = await ask('GET', `${one.path}/logs?lines=${lines}&covered=1`);
         return said.lines.map((l) => `${l.t ?? ''} ${l.stream === 'stderr' ? 'E' : ' '} ${l.text}`).join('\n') || 'It wrote nothing.';
       },
     },
@@ -271,7 +279,7 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
         if (one.oci) {
           const found = await ask('GET', `${one.path}/check?tag=${enc(tag)}`);
           const clear = !found.problems.length;
-          return { app: one.id, from: seen.tag, to: found.tag, same_as_installed: !found.update || undefined, saved: 'The whole app, in a backup.', problems: found.problems.map((p) => p.message), review: clear ? keep(agent, `update ${one.id}`, { tag: found.tag, digest: found.digest }) : null };
+          return { app: one.id, from: seen.tag, to: found.tag, same_as_installed: !found.update || undefined, saved: 'The whole app, in a backup.', problems: found.problems.map((p) => p.message), review: clear ? keep(agent, `update ${one.id}`, { tag: found.tag, digest: found.digest, was: stateOf(seen) }) : null };
         }
         const found = await ask('GET', `${one.path}/review?tag=${enc(tag)}`);
         const clear = !found.problems.length;
@@ -283,13 +291,15 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       description: 'Updates an app to the version of its review. It is saved first, and goes back by itself if it does not start well. Updates of the same Proxmox server wait for each other.',
       async run({ app, review }, { ask, agent }) {
         const one = await findApp(ask, app);
-        const { tag, digest, revision, accept: agreed } = take(review, agent, `update ${one.id}`, 'review_update');
+        const { tag, digest, revision, accept: agreed, was } = take(review, agent, `update ${one.id}`, 'review_update');
         const id = code();
         if (!one.oci) return ask('POST', `${one.path}/update`, { id, tag, digest, revision, accept: agreed });
+        await same(ask, one, was);
         const { queue } = await ask('POST', '/api/queue', { items: [{ id, server: one.place, vmid: Number(one.name), tag, digest }] });
-        // The same update may already be waiting, asked by somebody else.
-        const mine = queue.find((q) => q.id === id) ?? queue.find((q) => q.server === one.place && q.vmid === Number(one.name) && ['waiting', 'running'].includes(q.state));
-        return { operation: mine?.id ?? id, state: mine?.state };
+        // The same build may already be waiting, asked by somebody else: then it is that one.
+        const others = queue.filter((q) => q.server === one.place && q.vmid === Number(one.name) && ['waiting', 'running'].includes(q.state));
+        const mine = queue.find((q) => q.id === id) ?? others.find((q) => q.tag === tag) ?? (others.length === 1 ? others[0] : no('This build is already in the queue. Look at queue in list_apps.', 409));
+        return { operation: mine.id, state: mine.state };
       },
     },
     {
@@ -305,7 +315,7 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
         const warning = 'The data goes back too: everything written since that backup is lost.';
         if (one.oci) {
           const found = (await ask('GET', `${one.path}/backups`)).backups.find((b) => b.volid === backup) ?? no('There is no such backup. Look at list_backups.', 404);
-          return { app: one.id, to: found.tag, time: found.time, warning, problems: [], review: keep(agent, about, { volid: found.volid }) };
+          return { app: one.id, to: found.tag, time: found.time, warning, problems: [], review: keep(agent, about, { volid: found.volid, was: stateOf(await ask('GET', one.path)) }) };
         }
         const found = await ask('GET', `${one.path}/review?save=${enc(backup)}`);
         return reviewed(found, { app: one.id, to: found.to.tag, warning, review: found.problems.length ? null : keep(agent, about, { save: found.to.save, revision: found.revision, accept: accept(found) }) });
@@ -316,7 +326,8 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       description: 'Takes an app back to a backup, with its data as it was then: what was written since is lost.',
       async run({ app, review, confirm }, { ask, agent }) {
         const one = await findApp(ask, app);
-        const { volid, save, revision, accept: agreed } = take(review, agent, `rollback ${one.id}`, 'review_rollback');
+        const { volid, save, revision, accept: agreed, was } = take(review, agent, `rollback ${one.id}`, 'review_rollback');
+        if (one.oci) await same(ask, one, was);
         return ask('POST', `${one.path}/rollback`, one.oci ? { id: code(), volid, confirm } : { id: code(), save, confirm, revision, accept: agreed });
       },
     },
@@ -331,8 +342,8 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       },
     },
     {
-      name: 'run_command', kind: 'risky', schema: fields({ app: APP, command: text('A line for /bin/sh'), timeout: whole('Seconds, 60 if not said', 1, 300) }, ['app', 'command']), target: (a) => `${a.app}: ${a.command.slice(0, 200)}`,
-      description: 'Runs a command as root inside an OCI app that is on, and gives its output and its code. Values of variables that look like secrets come as ***. To delete data with it, the person must say yes first.',
+      name: 'run_command', kind: 'risky', schema: fields({ app: APP, command: text('A line for /bin/sh'), timeout: whole('Seconds, 60 if not said', 1, 300) }, ['app', 'command']), target: (a) => `${a.app}: ${/^\s*([\w./-]{1,60})(?=\s|$)/.exec(a.command)?.[1] ?? 'a command'}`,
+      description: 'Runs a command as root inside an OCI app that is on, and gives its output and its code. Values of its variables with names such as PASSWORD or TOKEN come as ***. What it leaves in the background goes on. To delete data with it, the person must say yes first.',
       async run({ app, command, timeout = 60 }, { ask }) {
         const one = await findApp(ask, app);
         onlyOci(one, 'Running a command');
@@ -452,7 +463,7 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       },
     },
     {
-      name: 'look_at_new_server', schema: fields({ kind: text('What it is', { enum: ['proxmox', 'docker'] }), address: text('IP or name'), url: text('Of the web page of Proxmox, only if it is not https://address:8006'), port: whole('Of SSH, 22 if not said', 1, 65535) }, ['kind', 'address']),
+      name: 'look_at_new_server', kind: 'change', target: (a) => a.address, schema: fields({ kind: text('What it is', { enum: ['proxmox', 'docker'] }), address: text('IP or name'), url: text('Of the web page of Proxmox, only if it is not https://address:8006'), port: whole('Of SSH, 22 if not said', 1, 65535) }, ['kind', 'address']),
       description: 'First step to add a server. It gives the identity of the machine, which the person must confirm, and a command that the person runs there once as root. Do not run that command yourself. Then, connect_server within 15 minutes.',
       async run({ kind, address, url, port = 22 }, { ask, agent }) {
         const where = kind === 'proxmox' ? { url: url ?? `https://${address}:8006`, host: address, port } : { address, port };
@@ -468,12 +479,13 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
       description: 'Adds the server of look_at_new_server, after the person confirmed its identity and ran the command there. It may take 5 minutes.',
       async run({ look, name }, { ask, agent }) {
         if (reviews.get(look)?.kind === 'docker' && !name) no('Say how to call this Docker host.');
-        const { kind, body } = take(look, agent, 'server', 'look_at_new_server');
+        const found = take(look, agent, 'server', 'look_at_new_server');
+        const { kind, body } = found;
         try {
           return await ask('POST', kind === 'proxmox' ? '/api/servers' : '/api/docker/hosts', kind === 'proxmox' ? body : { ...body, name });
         } catch (e) {
-          // The person had not run the command yet: the same look is still good.
-          if (e.status === 409) reviews.set(look, { agent, about: 'server', at: now(), kind, body });
+          // The person had not run the command yet: the same look is still good, for the time it had.
+          if (NOT_YET.test(e.message)) reviews.set(look, found);
           throw e;
         }
       },
