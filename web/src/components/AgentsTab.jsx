@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
   ERROR_PREVIEW_LEN,
@@ -46,6 +46,12 @@ export function AgentsTab({ onNotify }) {
   const [removeBusy, setRemoveBusy] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set());
   const [error, setError] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const applyData = useCallback((data) => {
     setTokens(tokenSummary(data?.tokens));
@@ -93,6 +99,10 @@ export function AgentsTab({ onNotify }) {
     setError('');
     try {
       const made = await api.post('/api/agents', { name: check.name });
+      if (!mountedRef.current) {
+        if (made?.id) api.del(`/api/agents/${encodeURIComponent(made.id)}`).catch(() => {});
+        return;
+      }
       setName('');
       setCreatedToken({
         id: made.id,
@@ -107,9 +117,9 @@ export function AgentsTab({ onNotify }) {
       ]);
       onNotify?.(`Token created for ${made.name}.`, 'good');
     } catch (err) {
-      setError(err.message);
+      if (mountedRef.current) setError(err.message);
     } finally {
-      setCreating(false);
+      if (mountedRef.current) setCreating(false);
     }
   };
 

@@ -26,14 +26,18 @@ test('validateAgentName mirrors server naming constraints', () => {
   assert.equal(validateAgentName(null).valid, false);
 });
 
-test('buildClaudeMcpCommand uses the provided origin and token without trailing slashes', () => {
+test('buildClaudeMcpCommand quotes the URL and strips trailing slashes including IPv6 origins', () => {
   assert.equal(
     buildClaudeMcpCommand('nucleus_abc123', 'https://nucleus.example.com'),
-    'claude mcp add --transport http nucleus https://nucleus.example.com/mcp --header "Authorization: Bearer nucleus_abc123"',
+    'claude mcp add --transport http nucleus "https://nucleus.example.com/mcp" --header "Authorization: Bearer nucleus_abc123"',
   );
   assert.equal(
     buildClaudeMcpCommand('nucleus_xyz', 'http://192.0.2.10:8080///'),
-    'claude mcp add --transport http nucleus http://192.0.2.10:8080/mcp --header "Authorization: Bearer nucleus_xyz"',
+    'claude mcp add --transport http nucleus "http://192.0.2.10:8080/mcp" --header "Authorization: Bearer nucleus_xyz"',
+  );
+  assert.equal(
+    buildClaudeMcpCommand('nucleus_v6', 'http://[::1]:8080'),
+    'claude mcp add --transport http nucleus "http://[::1]:8080/mcp" --header "Authorization: Bearer nucleus_v6"',
   );
 });
 
