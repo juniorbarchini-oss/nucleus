@@ -6,6 +6,7 @@ import {
   MANUAL_UPDATE_CMD, NUCLEUS_IMAGE, NUCLEUS_REPO_URL, NUCLEUS_THIRD_PARTY_URL,
   formatProgramState, parseNotes, safeExternalUrl, selfUpdateRoute,
 } from '../lib/version.js';
+import { AgentsTab } from '../components/AgentsTab.jsx';
 import { DockerHosts } from '../components/DockerHosts.jsx';
 import { NotificationsTab } from '../components/NotificationsTab.jsx';
 import { ProxmoxServers } from '../components/ProxmoxServers.jsx';
@@ -32,8 +33,8 @@ function NotesBlock({ notes }) {
   );
 }
 
-const ADMIN_TABS = new Set(['users', 'server', 'docker', 'notifications']);
-const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'notifications', 'about']);
+const ADMIN_TABS = new Set(['users', 'server', 'docker', 'notifications', 'agents']);
+const ALL_TABS = new Set(['account', 'totp', 'users', 'server', 'docker', 'notifications', 'agents', 'about']);
 
 function tabFromSearch(search, isAdmin) {
   const raw = new URLSearchParams(search || '').get('tab');
@@ -221,7 +222,7 @@ export function SettingsPage({ overview, user, search, navigate, version, onRefr
   const tabs = [
     ['account', 'Account'],
     ['totp', 'Two-factor'],
-    ...(isAdmin ? [['users', 'Users'], ['server', 'Servers'], ['docker', 'Docker hosts'], ['notifications', 'Notifications']] : []),
+    ...(isAdmin ? [['users', 'Users'], ['server', 'Servers'], ['docker', 'Docker hosts'], ['notifications', 'Notifications'], ['agents', 'AI agents']] : []),
     ['about', 'About'],
   ];
 
@@ -242,7 +243,7 @@ export function SettingsPage({ overview, user, search, navigate, version, onRefr
         <div>
           <span className="eyebrow">System</span>
           <h1>Settings</h1>
-          <p className="lede">Manage your account, two-factor authentication, users, and connected hosts.</p>
+          <p className="lede">Manage your account, two-factor authentication, users, connected hosts, and AI agents.</p>
         </div>
       </div>
 
@@ -400,6 +401,8 @@ export function SettingsPage({ overview, user, search, navigate, version, onRefr
       {tab === 'docker' && isAdmin && <DockerHosts overview={overview} onNotify={onNotify} onChanged={onRefreshState} />}
 
       {tab === 'notifications' && isAdmin && <NotificationsTab onNotify={onNotify} />}
+
+      {tab === 'agents' && isAdmin && <AgentsTab onNotify={onNotify} />}
 
       {tab === 'about' && (
         <div className="card-grid">
