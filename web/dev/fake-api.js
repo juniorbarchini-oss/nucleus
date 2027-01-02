@@ -770,6 +770,63 @@ function publicSystem(sys) {
 
 let discordConfigured = SCENARIO === 'notifications-set';
 
+const AGENT_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
+const AGENT_MAX_TOKENS = 20;
+const agentsDb = (() => {
+  if (SCENARIO === 'empty' || SCENARIO === 'agents-empty') {
+    return { tokens: [], activity: [] };
+  }
+  const now = Date.now();
+  return {
+    tokens: [
+      { id: 'a1b2c3d4e5f6', name: 'Claude', created: now - 14 * 86400e3, lastUsed: now - 18 * 60e3 },
+      { id: 'b2c3d4e5f6a1', name: 'agy', created: now - 6 * 86400e3, lastUsed: now - 3 * 3600e3 },
+      { id: 'c3d4e5f6a1b2', name: 'Codex', created: now - 2 * 3600e3, lastUsed: null },
+    ],
+    activity: [
+      {
+        at: now - 12 * 60e3,
+        agent: 'Claude',
+        tool: 'update_app',
+        target: 'oci:pve1:202',
+        error: null,
+      },
+      {
+        at: now - 35 * 60e3,
+        agent: 'agy',
+        tool: 'run_command',
+        target: 'oci:pve1:304: grep',
+        error: null,
+      },
+      {
+        at: now - 2 * 3600e3,
+        agent: 'Claude',
+        tool: 'delete_app',
+        target: 'oci:pve1:905',
+        error: 'The container is still running on pve1. Stop it cleanly before deleting, and verify no snapshots block backup creation on the target storage.',
+      },
+      {
+        at: now - 5 * 3600e3,
+        agent: 'agy',
+        tool: 'check_updates',
+        target: 'all',
+        error: null,
+      },
+      {
+        at: now - 21 * 3600e3,
+        agent: 'Claude',
+        tool: 'set_variables',
+        target: 'oci:pve1:202: LOG_LEVEL, SESSION_TTL, ALLOWED_ORIGINS',
+        error: null,
+      },
+    ],
+  };
+})();
+const publicAgents = () => ({
+  tokens: agentsDb.tokens.map(({ id, name, created, lastUsed = null }) => ({ id, name, created, lastUsed })),
+  activity: agentsDb.activity,
+});
+
 function runSystemOp(sys, kind, id) {
   const isUpdate = kind === 'system-update';
   const step = isUpdate ? 'install' : 'restart';
@@ -1737,6 +1794,37 @@ const server = http.createServer(async (req, res) => {
         requireAdmin();
         if (!discordConfigured) return send(res, 409, { error: 'There is no Discord webhook yet.' });
         return send(res, 200, { ok: true });
+      }
+
+      if (p === '/api/agents') {
+        requireAdmin();
+        if (m === 'GET') return send(res, 200, publicAgents());
+        if (m === 'POST') {
+          const body = await readBody(req);
+          const text = typeof body.name === 'string' ? body.name.trim() : '';
+          if (!AGENT_NAME_RE.test(text)) {
+            return send(res, 400, { error: 'Use a name of up to 40 letters, numbers, spaces, dots or dashes.' });
+          }
+          if (agentsDb.tokens.some((t) => t.name.toLowerCase() === text.toLowerCase())) {
+            return send(res, 400, { error: 'There is already a token with that name.' });
+          }
+          if (agentsDb.tokens.length >= AGENT_MAX_TOKENS) {
+            return send(res, 400, { error: `There can be ${AGENT_MAX_TOKENS} tokens at most.` });
+          }
+          const token = `nucleus_${crypto.randomBytes(32).toString('base64url')}`;
+          const made = { id: crypto.randomBytes(6).toString('hex'), name: text, created: Date.now(), lastUsed: null };
+          agentsDb.tokens.push(made);
+          return send(res, 200, { ...made, token });
+        }
+      }
+      const agentMatch = p.match(/^\/api\/agents\/([^/]+)$/);
+      if (agentMatch && m === 'DELETE') {
+        requireAdmin();
+        const id = decodeURIComponent(agentMatch[1]);
+        const idx = agentsDb.tokens.findIndex((t) => t.id === id);
+        if (idx < 0) return send(res, 404, { error: 'That token no longer exists.' });
+        agentsDb.tokens.splice(idx, 1);
+        return send(res, 200, publicAgents());
       }
 
       if (m === 'GET' && p === '/api/operations') {

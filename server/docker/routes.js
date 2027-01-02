@@ -72,7 +72,7 @@ export function dockerRoutes(route, { hosts, apps, engine, versions, show, tags,
   route('GET', '/api/docker/:host/:name/logs', 'admin', async ({ params, url }) => {
     const lines = url.searchParams.get('lines') ?? '200';
     if (!/^\d{1,5}$/.test(lines)) throw new Problem(400, 'The number of lines is not valid.');
-    return { lines: await apps.logs(params.host, params.name, Number(lines)) };
+    return { lines: await apps.logs(params.host, params.name, Number(lines), url.searchParams.get('covered') === '1') };
   });
   route('GET', '/api/docker/:host/:name/tags', 'admin', async ({ params }) => {
     const { mine } = await followed(params);

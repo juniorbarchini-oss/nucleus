@@ -39,7 +39,7 @@ export function checkWrite(req) {
   if (!ours || !sameOrigin(req)) throw new Problem(403, 'Request blocked: it did not come from this console.');
 }
 
-export async function readJson(req) {
+export async function readJson(req, { list = false } = {}) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) { // still able to answer when it is refused
@@ -53,6 +53,6 @@ export async function readJson(req) {
   } catch {
     throw new Problem(400, 'The request is not valid JSON.');
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Problem(400, 'The request is not valid.');
+  if (!value || typeof value !== 'object' || (Array.isArray(value) && !list)) throw new Problem(400, 'The request is not valid.');
   return value;
 }

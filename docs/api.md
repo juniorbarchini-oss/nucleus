@@ -17,6 +17,16 @@ JSON over HTTP. Every write needs the headers `Content-Type: application/json` a
 
 Status `401`: sign in. `403`: not allowed. `409`: the host refused, show the text. `429`: locked for a while. `503`: something does not answer.
 
+## AI agents *admin*
+
+| Request | Answer |
+|---|---|
+| `GET /api/agents` | `{tokens: [{id, name, created, lastUsed}], activity: [{at, agent, tool, target, error}]}`. Times are in milliseconds here, and `lastUsed` may be up to an hour old, or `null`. `activity` has the last 200 changes that agents asked for, newest first; `error` is `null` when it was accepted |
+| `POST /api/agents` `{name}` | `{id, name, created, lastUsed, token}`. The only time that `token` is given. `400` if the name is taken or not valid |
+| `DELETE /api/agents/:id` | The same as `GET`. The token stops working at once |
+
+`POST /mcp` is the Model Context Protocol, with `Authorization: Bearer <token>`: JSON-RPC 2.0, one JSON answer, no streams and no sessions. `tools/list` describes each tool. They make the requests of this page as an admin called `agent:<name>`. A token is good for nothing else.
+
 ## Version
 
 | Request | Answer |
@@ -82,6 +92,7 @@ Each server has an `id` that never changes, made from its first name: letters, n
 | `GET /api/servers/:server/apps/:vmid/tags` *admin* | `{tags: [text]}`, newest first. A registry slower than 5 seconds gives the last list that was read, or `503` if there is none yet: the reading goes on |
 | `GET /api/servers/:server/apps/:vmid/check?tag=` *admin* | `{vmid, tag, digest, update, problems: [{code, message}]}`. An empty list means it can be updated |
 | `POST /api/servers/:server/apps/:vmid/power` `{action}` *admin* | `{ok}`. `start`, `shutdown`, `stop`, `reboot` |
+| `POST /api/servers/:server/apps/:vmid/execute` `{command, timeout?}` *admin* | `{vmid, code, output, cut}`. Runs it with `/bin/sh` as root inside an app that is on and has no operation, for 60 seconds or up to 300. Both outputs together, 64 KiB at most (`cut`). The values of its variables with names such as `PASSWORD` or `TOKEN` are `***`. What it leaves in the background goes on |
 | `GET /api/servers/:server/apps/:vmid/backups` *admin* | `{backups: [{volid, time, tag, digest}]}`, newest first |
 | `GET /api/servers/:server/apps/:vmid/variables` *admin* | `{revision, env: {NAME: value}, image: [NAME]}`. `image`: names that come from the image |
 | `GET /api/servers/:server/candidates` *admin* | `{candidates: [{vmid, name, ip, data_paths, allowed}]}` |
@@ -118,7 +129,7 @@ Each server has an `id` that never changes, made from its first name: letters, n
 | `POST /api/docker/hosts` `{name, address, port?, hostKey, publicKey}` *admin* | The host. It limits the key to this console's address, and stores nothing unless Docker and Compose answer |
 | `DELETE /api/docker/hosts/:host` *admin* | `{ok, command}`. `command` is `null` when the key was taken off the host; if not, the person runs it there |
 | `GET /api/docker/:host/:name` | The app with its `uptime`, plus `{asOf, mounts: [{type, source, target, readOnly}], networks: [{name, ip}]}` |
-| `GET /api/docker/:host/:name/logs?lines=` *admin* | `{lines: [{t, stream, text}]}`, 200 by default and 2000 at most. An app may print its own secrets there |
+| `GET /api/docker/:host/:name/logs?lines=&covered=` *admin* | `{lines: [{t, stream, text}]}`, 200 by default and 2000 at most. An app may print its own secrets there; `covered=1` hides the values of its variables with names such as `PASSWORD` |
 | `GET /api/docker/:host/:name/tags` *admin* | `{tags}`: the installed one and those of the same kind and major version, the newest first. 409 for a local image or one held to a digest. A slow registry, as in `/api/servers/:server/apps/:vmid/tags` |
 | `GET /api/docker/:host/:name/review?tag=` *admin* | What the update would do, without changing anything. The build that the last check found is taken as it is; the registry is asked only about another `tag`, or if that check is more than a day old: `{host, name, revision, services: [{project, service, container, id, ref, to, image_id, restart}], from, to: {ref, tag, digest}, saved: [{source, target, bytes}], outside: [{source, target, reason}], changed: [path], needs, free, ports, problems: [{code, message}]}`. `outside` is not saved: `reason` is `network`, `large`, `shared`, `mount` or `system`. `changed`: files inside the container that an update loses. `services` has every container that runs the same build under the same name, also in other Compose projects: they are updated, and go back, together. `helpers: [{project, service, container, id, ref, image_id, restart, data}]` has the other containers of the project when it has a database: they stop, are saved and start again with the app, and keep their version. `data` is only in the database: where its data is on the host. `version: {project, name, path, services}` is the variable that sets the version, or `null`: the services that follow it change together, each to its own `to` |
 | `POST /api/docker/:host/:name/power` `{action}` *admin* | `{ok}`. `start`, `stop`, `restart`. It answers when Docker ends. 409 while an operation touches the container or is beginning on that host. 502 or 503 when the host did not say if it did it: look before trying again |
@@ -132,7 +143,7 @@ Each one starts an operation and answers `{operation}`, its ID. The page makes t
 
 | Request | Body |
 |---|---|
-| `POST /api/queue` | `{items: [{id, server, vmid, tag, digest}]}` → `{queue}`. One at a time on each server, which stops at its first that does not end as `updated` |
+| `POST /api/queue` | `{items: [{id, server, vmid, tag, digest}]}` → `{queue, operations}`, with the ID that does each one: if the same build was already waiting, it is that one. One at a time on each server, which stops at its first that does not end as `updated` |
 | `DELETE /api/queue/:id` | Only what is still waiting |
 | `POST /api/servers/:server/apps/:vmid/rollback` | `{id, volid, confirm}`. `confirm` is the app's name, typed. **It returns the data too** |
 | `POST /api/servers/:server/apps/:vmid/delete` | `{id, uid, confirm}`. `uid` is the one of the app shown, from `GET /api/servers/:server/apps/:vmid`; `confirm` is its name, typed. 409 while it is on, or if the number now belongs to another app. **Erases the container and its disks**, after a protected backup of all of them; backups stay. Ends as `untouched` if it has snapshots or anything else a backup would not hold, or if the app was listed long ago without its identity (adopt it again). Do not change the container from Proxmox meanwhile. Also for apps without an image |

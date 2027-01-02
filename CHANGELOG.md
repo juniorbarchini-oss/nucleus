@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- **AI agents**: Claude, Codex and any other agent that speaks MCP can look and work through Nucleus. Each one has its own token, made in Settings, and every change that it asks for is listed there with its name.
+- An agent does what an admin does, except for accounts, tokens and the values of variables. To create or delete something, it is told to ask you first.
+- An agent can run a command inside an OCI app.
+- Many requests at once to a Docker host are no longer reported as a leak of connections, and the date of the storage is read well on small screens.
+
 ## 1.3.0
 
 - Nucleus also looks after the Debian systems that no image updates: your Docker hosts and the Proxmox containers with a whole Debian inside. It shows what is waiting, with the security updates in red, and installs it when you say so, with the log on screen.

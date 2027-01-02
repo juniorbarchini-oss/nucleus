@@ -39,6 +39,7 @@ export function makeHostLink({ retry, patience, tagsPatience = 330000, ...where 
     follow,
     tags: (image) => turn(() => apart(tagsPatience, async (one) => (await one('tags', [image])).tags)),
     storage: () => apart(patience, (one) => one('storage')),
+    execute: (vmid, wanted) => apart((wanted.timeout + 30) * 1000, (one) => one('exec', [vmid], wanted)),
     close() {
       closed = true;
       close();

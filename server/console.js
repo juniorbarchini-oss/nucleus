@@ -268,7 +268,8 @@ export function makeConsole(app, { store, auth, tick = 5000, beat = 30000, searc
     // The host would refuse it later, and that would stop the updates behind it.
     const plain = Array.isArray(body.items) && every().flatMap((s) => s.apps.listed().filter((a) => !a.image && body.items.some((i) => i?.server === s.id && Number(i.vmid) === a.vmid)))[0];
     if (plain) throw new Problem(409, `${plain.name} was added without an image, so it cannot be updated from here.`);
-    return { queue: live.enqueue(body.items) };
+    const queue = live.enqueue(body.items);
+    return { queue, operations: body.items.map((i) => live.standsFor(i)?.id ?? null) };
   });
   route('DELETE', '/api/queue/:id', 'admin', ({ params }) => ({ queue: live.remove(goodId(params.id)) }));
   const soon = async (s, verb, args) => within(s.ask(verb, args), docker.patience ?? 6000, servers.size > 1 ? s.name() : 'The Proxmox server');

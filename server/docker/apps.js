@@ -84,6 +84,12 @@ export function readLogs(data, tty) {
   return lines;
 }
 
+// The same names as host/oci_console/inside.py. Longest first: one may be part of another.
+const SECRET = /PASS|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|DSN|DATABASE|_URL|_URI/i;
+export const secretsOf = (env) => (env ?? []).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])
+  .filter(([name]) => SECRET.test(name)).flatMap(([, value]) => value.split(/\r?\n/)) // a log comes line by line
+  .filter((value) => value.length >= 4).sort((a, b) => b.length - a.length);
+
 const UNKNOWN = { get: () => ({ update: null, checkedAt: null, checkError: null }) };
 
 export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, patience = PATIENCE, me = os.hostname(), operation = () => null, onSeen = () => {}, onLost = () => {} }) {
@@ -262,11 +268,15 @@ export function makeDockerApps({ hosts, versions = UNKNOWN, now = Date.now, pati
         this.changed(host);
       }
     },
-    async logs(host, name, lines = 200) {
+    // `covered`: without the values of its own variables that look like a secret.
+    async logs(host, name, lines = 200, covered = false) {
       if (!Number.isInteger(lines) || lines < 1 || lines > LINES) throw new Problem(400, `The number of lines must be between 1 and ${LINES}.`);
       const { link, found } = await container(host, name);
       const data = await link.api('GET', `/containers/${found.Id}/logs`, { query: { stdout: true, stderr: true, timestamps: true, tail: lines }, raw: true });
-      return readLogs(data, found.Config?.Tty === true);
+      const said = readLogs(data, found.Config?.Tty === true);
+      if (!covered) return said;
+      const hidden = secretsOf(found.Config?.Env);
+      return said.map((l) => ({ ...l, text: hidden.reduce((text, value) => text.replaceAll(value, '***'), l.text) }));
     },
     // For the memory page: who uses it.
     async usage() {

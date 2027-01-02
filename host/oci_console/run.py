@@ -11,6 +11,7 @@ ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "
 TAIL = 20
 GRACE, LAST_WAIT = 3, 10
 PR_SET_CHILD_SUBREAPER = 36
+PIPE = 32 << 10  # a new pipe takes 64 KiB
 
 
 class CommandError(Exception):
@@ -62,8 +63,9 @@ def _stop(process, others):
     process.wait()
 
 
-def run(args, timeout, on_line=None, secrets=(), stdin=None):
-    """Run args without a shell and return its stdout. Both outputs go to on_line as they arrive."""
+def run(args, timeout, on_line=None, secrets=(), stdin=None, piped=False):
+    """Run args without a shell and return its stdout. Both outputs go to on_line as they arrive.
+    `piped` is for a short stdin that a container reads: it may not be let into a file of the host."""
     hidden = sorted({s for s in secrets if s}, key=len, reverse=True)
 
     def clean(text):
@@ -75,7 +77,23 @@ def run(args, timeout, on_line=None, secrets=(), stdin=None):
     ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
     others = _descendants()
     source = None
-    if stdin is not None:
+    if piped:
+        data = stdin.encode()
+        if len(data) > PIPE:
+            raise ValueError("Too long for a pipe.")
+        reading, writing = os.pipe()
+        source = os.fdopen(reading, "rb")
+        os.set_blocking(writing, False)  # nobody reads yet: it fits whole, or it is not sent
+        try:
+            sent = os.write(writing, data)
+        except BlockingIOError:
+            sent = 0
+        finally:
+            os.close(writing)
+        if sent != len(data):
+            source.close()
+            raise CommandError(command, 1, [], "could not get what it reads")
+    elif stdin is not None:
         source = tempfile.TemporaryFile()  # never blocks, whatever the size, and has no name on disk
         source.write(stdin.encode())
         source.seek(0)

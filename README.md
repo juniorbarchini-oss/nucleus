@@ -9,6 +9,7 @@ your other machines.
 - **Debian updates**: what is waiting on your Docker hosts and in the Proxmox containers with a whole Debian inside, installed when you say so.
 - **Storage**: how much each app takes, and on which disk.
 - **Unused**: the images and volumes that nothing uses any more, removed only when you choose them.
+- **For AI agents**: Claude, Codex and others can look and work through it, each with its own token.
 - **It updates itself**: it says when a new version is out, and one button installs it.
 
 > **Status: young.** It is used every day on the servers of its author. Keep backups that do not depend on it.
@@ -86,6 +87,28 @@ Moving to another release, such as Debian 13 to 14, is not done from here. Proxm
 
 With a Discord webhook in **Settings → Notifications**, you get one message when new security updates appear, and one
 when a new container is found.
+
+## AI agents
+
+Nucleus is also an [MCP](https://modelcontextprotocol.io) server, at `http://<address>:8090/mcp`. Make a token for each agent in
+**Settings → AI agents**; it is shown once. In Claude Code, for example, with the token in the variable `NUCLEUS_TOKEN`:
+
+```bash
+claude mcp add --transport http nucleus http://<address>:8090/mcp --header "Authorization: Bearer $NUCLEUS_TOKEN"
+```
+
+**A token does what an admin does**: look at everything, update, go back, switch apps on and off, change variables, and run
+commands inside OCI apps. Give it only to agents that you would let do that. Three things are different:
+
+- Accounts and tokens cannot be seen or changed.
+- The values of variables are not given. A new secret is made by Nucleus, and you read it in the page of the app. In logs
+  and in the output of a command, only the values of variables with names such as `PASSWORD` or `TOKEN` are covered: other
+  secrets may still be there, and a shell can always find them.
+- Tools that create or delete say that the agent must ask you first, every time. **This is an instruction to the agent, not a
+  lock**: Nucleus cannot know what you answered.
+
+An update or a return needs its review first, and does exactly what the review said. Every change is listed in the same page
+with the name of the agent. Docker apps cannot be created or deleted from Nucleus.
 
 ## New versions of the console
 
@@ -175,6 +198,7 @@ While an app is being updated, do not change its container in Proxmox or with ot
 | `oci-console backups <vmid>` | Lists the backups it can go back to |
 | `oci-console rollback <vmid> <backup> <operation>` | Goes back to a backup, **data included** |
 | `oci-console terminal <vmid>` | Makes the container's console a shell, if its image has one |
+| `oci-console exec <vmid>` | Runs a command inside an app that is on. It reads `{"command", "timeout"}` from its input |
 | `oci-console follow <operation> [event]` | Shows the log live, from an event on |
 | `oci-console adopt <vmid> <tag> <digest>` | Records which image an existing container has (host only) |
 | `oci-console resolve <operation>` | Marks a `needs-attention` operation as solved (host only) |

@@ -7,7 +7,7 @@ import signal
 import sys
 import time
 
-from . import VERSION, access, compare, debian, engine, identify, image, listing, ops, runner, storage, upgrade
+from . import VERSION, access, compare, debian, engine, identify, image, inside, listing, ops, runner, storage, upgrade
 from .check import _size as size_of
 from .check import preflight
 from .host import ASK, Host, NotListed
@@ -49,6 +49,7 @@ VERBS = {
     "enroll": ([VMID], [], True),
     "unlist": ([VMID], [], True),
     "terminal": ([VMID], [], True),
+    "exec": ([VMID], [], True),
     "systems": ([], [], True),
     "system-look": ([VMID, UID], ["fresh"], True),
     "system-update": ([VMID, UID, OPERATION], [], True),
@@ -380,6 +381,10 @@ def terminal(host, vmid):
     say({"vmid": int(vmid), "shell": True})
 
 
+def execute(host, vmid):
+    say(inside.execute(host, vmid, details()))
+
+
 def systems(host):
     say({"systems": debian.systems(host)})
 
@@ -461,7 +466,7 @@ def main(args=None, host=None):
             say({"recovered": [{"operation": o.id, "outcome": o.outcome} for o in runner.recover(host, *values)]})
         else:
             {"apps": apps, "check": check, "follow": follow, "candidates": candidates, "identify": recognise, "compare": contrast, "find": find,
-             "enroll": enroll, "unlist": unlist, "terminal": terminal, "adopt": adopt, "resolve": resolve, "finish": finish, "backups": backups, "rollback": rollback,
+             "enroll": enroll, "unlist": unlist, "terminal": terminal, "exec": execute, "adopt": adopt, "resolve": resolve, "finish": finish, "backups": backups, "rollback": rollback,
              "variables": variables, "set-variables": set_variables, "create": create, "delete": delete, "tags": tags,
              "inspect": inspect, "disks": disks, "storage": storages, "status": status, "token": token, "latest": latest,
              "operations": operations, "events": events, "systems": systems, "system-look": system_look,

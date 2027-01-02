@@ -138,6 +138,8 @@ export function makeLive({ servers, store, name, retry = 2000, onEnd = () => {} 
       for (const server of new Set(wanted.map((w) => w.server))) work(server);
       return this.queue();
     },
+    // The one in the queue that does what was asked: its own, or the one that was already there for the same build.
+    standsFor: (w) => items.find((i) => i.id === w.id) ?? items.find((i) => i.server === w.server && i.vmid === Number(w.vmid) && i.digest === w.digest && active(i)) ?? null,
     remove(id) {
       const item = items.find((i) => i.id === id);
       if (!item) throw new Problem(404, 'That update is not in the queue.');
