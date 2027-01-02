@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - **AI agents**: Claude, Codex and any other agent that speaks MCP can look and work through Nucleus. Each one has its own token, made in Settings, and every change that it asks for is listed there with its name.
 - An agent does what an admin does, except for accounts, tokens and the values of variables. To create or delete something, it is told to ask you first.
