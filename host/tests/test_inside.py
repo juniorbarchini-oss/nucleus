@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import unittest.mock
 
 from oci_console import cli, inside, ops
@@ -56,6 +57,15 @@ echo "it's"; echo '$(nothing)'""")["output"].splitlines()[-1], "$(nothing)")
     def test_a_secret_at_the_cut_is_covered(self):
         answer = self.ask(f"head -c {inside.MOST - 3} /dev/zero | tr '\\0' x; echo hunter22")
         self.assertEqual(answer["output"][-6:], "xxx***")
+
+    def test_it_says_that_it_was_cut_also_when_what_is_left_is_short(self):
+        self.edit("SECRET=hunter22", "SECRET=" + "s" * 128)
+        answer = self.ask(f"yes {'s' * 128} | tr -d '\\n'", timeout=20)
+        self.assertEqual((answer["cut"], set(answer["output"])), (True, {"*"}))
+
+    def test_without_the_tools_it_needs_nothing_is_said_to_work(self):
+        run = subprocess.run(["/bin/sh", "-c", inside.SCRIPT], input=b"exit 7", env={"PATH": "/nothing"}, capture_output=True)
+        self.assertEqual((run.returncode, run.stdout), (127, b""))
 
     def test_not_while_an_operation_is_working_on_it(self):
         ops.Operation.create(self.host.state, VMID, "update", {"name": "demo"}, "abcdefghij")

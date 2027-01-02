@@ -45,13 +45,16 @@ export function makeMcp({ agents, perform, now = Date.now }) {
     annotations: { readOnlyHint: kind === 'read', destructiveHint: kind === 'ask' || kind === 'risky', openWorldHint: false },
   }));
 
-  async function call({ name, arguments: args = {} }, agent, from) {
+  async function call({ name, arguments: args = {} }, agent, from, here) {
     const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
     const tool = byName.get(name);
     const wrong = misfit(tool.schema, args);
     if (wrong) return text(wrong, true);
     const user = { name: `agent:${agent.name}`, role: 'admin' };
-    const ask = (method, path, body) => perform({ method, path, body, user, from });
+    const ask = async (method, path, body) => {
+      if (!here()) throw new Problem(401, 'This token was removed.');
+      return perform({ method, path, body, user, from });
+    };
     const note = (error) => tool.kind !== 'read' && agents.note({ agent: agent.name, tool: name, target: tool.target?.(args) ?? null, error });
     try {
       const value = await tool.run(args, { ask, agent: agent.id });
@@ -65,7 +68,7 @@ export function makeMcp({ agents, perform, now = Date.now }) {
     }
   }
 
-  async function one(message, agent, from) {
+  async function one(message, agent, from, here) {
     const { id, method, params } = message ?? {};
     const error = (code, words) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message: words } });
     if (message?.jsonrpc !== '2.0' || typeof method !== 'string') return error(-32600, 'The request is not valid.');
@@ -81,7 +84,7 @@ export function makeMcp({ agents, perform, now = Date.now }) {
     if (method === 'tools/list') return reply({ tools: listed });
     if (method !== 'tools/call') return error(-32601, `There is no method ${method}.`);
     if (!byName.has(params?.name)) return error(-32602, `There is no tool ${params?.name}.`);
-    return reply(await call(params, agent, from));
+    return reply(await call(params, agent, from, here));
   }
 
   return {
@@ -98,7 +101,7 @@ export function makeMcp({ agents, perform, now = Date.now }) {
       for (const message of messages) {
         const agent = agents.of(req); // each time: the token may have been removed meanwhile
         if (!agent) return refused;
-        answers.push(await one(message, agent, req.socket.remoteAddress));
+        answers.push(await one(message, agent, req.socket.remoteAddress, () => agents.of(req) !== null));
       }
       const said = answers.filter(Boolean);
       return said.length ? [200, Array.isArray(body) ? said : said[0]] : [202];

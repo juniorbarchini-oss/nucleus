@@ -116,6 +116,17 @@ test('a token that is removed stops at once, also in the middle of a request', a
   open();
   assert.equal((await answer).status, 401);
   assert.ok(!c.pve.seen.some((s) => s.method === 'POST'));
+  // Also between what one tool reads and what it changes.
+  const two = await agent(c, 'Codex');
+  let go;
+  const held = new Promise((done) => { go = done; });
+  c.answers.variables = async () => { await held; return { revision: 'r', env: {}, image: [] }; };
+  const late = two.use('set_variables', { app: 'oci:pve1:9901', set: { A: '1' } });
+  await new Promise((done) => setTimeout(done, 300));
+  await c.api('DELETE', `/api/agents/${two.id}`);
+  go();
+  assert.match((await late).error, /token was removed/);
+  assert.ok(!c.got.some(([v]) => v === 'set-variables'));
 });
 
 test('the arguments are checked before anything is asked', () => {
@@ -253,8 +264,8 @@ test('an operation is waited for, also while it is in the queue', async () => {
 
 test('an update that somebody already asked for is the one that is followed', async () => {
   const tools = new Map(makeTools().map((x) => [x.name, x]));
-  const queue = [{ id: 'aaaaaaaaaa', server: 'pve1', vmid: 9901, tag: '2', state: 'running' }, { id: 'bbbbbbbbbb', server: 'pve1', vmid: 9901, tag: '3', state: 'waiting' }];
-  const ask = async (method, path) => (path === '/api/queue' ? { queue } : path.includes('/check') ? { tag: '3', digest: DIGEST, update: true, problems: [] } : { uid: 'u', name: 'lab', digest: 'd', tag: '1' });
+  const queue = [{ id: 'aaaaaaaaaa', server: 'pve1', vmid: 9901, tag: '3', state: 'running' }, { id: 'bbbbbbbbbb', server: 'pve1', vmid: 9901, tag: '3', state: 'waiting' }];
+  const ask = async (method, path) => (path === '/api/queue' ? { queue, operations: ['bbbbbbbbbb'] } : path.includes('/check') ? { tag: '3', digest: DIGEST, update: true, problems: [] } : { uid: 'u', name: 'lab', digest: 'd', tag: '1' });
   const use = (name, args) => tools.get(name).run({ app: 'oci:pve1:9901', ...args }, { ask, agent: 'one' });
   const { review } = await use('review_update', { version: '3' });
   assert.deepEqual(await use('update_app', { review }), { operation: 'bbbbbbbbbb', state: 'waiting' });

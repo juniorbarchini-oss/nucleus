@@ -143,7 +143,7 @@ Each one starts an operation and answers `{operation}`, its ID. The page makes t
 
 | Request | Body |
 |---|---|
-| `POST /api/queue` | `{items: [{id, server, vmid, tag, digest}]}` → `{queue}`. One at a time on each server, which stops at its first that does not end as `updated` |
+| `POST /api/queue` | `{items: [{id, server, vmid, tag, digest}]}` → `{queue, operations}`, with the ID that does each one: if the same build was already waiting, it is that one. One at a time on each server, which stops at its first that does not end as `updated` |
 | `DELETE /api/queue/:id` | Only what is still waiting |
 | `POST /api/servers/:server/apps/:vmid/rollback` | `{id, volid, confirm}`. `confirm` is the app's name, typed. **It returns the data too** |
 | `POST /api/servers/:server/apps/:vmid/delete` | `{id, uid, confirm}`. `uid` is the one of the app shown, from `GET /api/servers/:server/apps/:vmid`; `confirm` is its name, typed. 409 while it is on, or if the number now belongs to another app. **Erases the container and its disks**, after a protected backup of all of them; backups stay. Ends as `untouched` if it has snapshots or anything else a backup would not hold, or if the app was listed long ago without its identity (adopt it again). Do not change the container from Proxmox meanwhile. Also for apps without an image |

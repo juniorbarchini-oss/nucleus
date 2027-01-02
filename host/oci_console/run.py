@@ -82,9 +82,17 @@ def run(args, timeout, on_line=None, secrets=(), stdin=None, piped=False):
         if len(data) > PIPE:
             raise ValueError("Too long for a pipe.")
         reading, writing = os.pipe()
-        os.write(writing, data)  # it fits, so it does not wait for a reader
-        os.close(writing)
         source = os.fdopen(reading, "rb")
+        os.set_blocking(writing, False)  # nobody reads yet: it fits whole, or it is not sent
+        try:
+            sent = os.write(writing, data)
+        except BlockingIOError:
+            sent = 0
+        finally:
+            os.close(writing)
+        if sent != len(data):
+            source.close()
+            raise CommandError(command, 1, [], "could not get what it reads")
     elif stdin is not None:
         source = tempfile.TemporaryFile()  # never blocks, whatever the size, and has no name on disk
         source.write(stdin.encode())

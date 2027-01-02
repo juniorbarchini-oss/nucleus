@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fullImage, makeDockerApps, readLogs } from '../docker/apps.js';
+import { fullImage, makeDockerApps, readLogs, secretsOf } from '../docker/apps.js';
 import { makeConsole } from '../console.js';
 import { Problem } from '../errors.js';
 import { MACHINE, fakeDocker, linkedDocker } from './fake-docker.js';
@@ -200,6 +200,11 @@ test('the console does not switch itself, nor an app in the middle of an operati
   const busy = memory({ services: answers() }, { operation: () => ({ id: 'abcdefghij', outcome: null }) });
   await assert.rejects(busy.apps.power('services', 'pihole', 'stop'), (e) => e.status === 409);
   assert.ok(![...own.seen, ...busy.seen].some((s) => s.includes('POST')));
+});
+
+test('a secret of several lines is covered line by line, and what is no secret is left', () => {
+  assert.deepEqual(secretsOf(['PRIVATE_KEY=first line\nsecond\nx', 'TZ=Europe/Rome', 'DB_PASS=a=b=c', 'API_TOKEN=', 'NOTHING']), ['first line', 'second', 'a=b=c']);
+  assert.deepEqual(secretsOf(undefined), []);
 });
 
 test('logs: both streams, whole characters, no colours', () => {

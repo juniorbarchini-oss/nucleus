@@ -295,11 +295,9 @@ export function makeTools({ now = Date.now, patience = 2000 } = {}) {
         const id = code();
         if (!one.oci) return ask('POST', `${one.path}/update`, { id, tag, digest, revision, accept: agreed });
         await same(ask, one, was);
-        const { queue } = await ask('POST', '/api/queue', { items: [{ id, server: one.place, vmid: Number(one.name), tag, digest }] });
+        const { queue, operations } = await ask('POST', '/api/queue', { items: [{ id, server: one.place, vmid: Number(one.name), tag, digest }] });
         // The same build may already be waiting, asked by somebody else: then it is that one.
-        const others = queue.filter((q) => q.server === one.place && q.vmid === Number(one.name) && ['waiting', 'running'].includes(q.state));
-        const mine = queue.find((q) => q.id === id) ?? others.find((q) => q.tag === tag) ?? (others.length === 1 ? others[0] : no('This build is already in the queue. Look at queue in list_apps.', 409));
-        return { operation: mine.id, state: mine.state };
+        return { operation: operations[0], state: queue.find((q) => q.id === operations[0])?.state };
       },
     },
     {

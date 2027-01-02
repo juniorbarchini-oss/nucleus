@@ -87,7 +87,8 @@ export function readLogs(data, tty) {
 // The same names as host/oci_console/inside.py. Longest first: one may be part of another.
 const SECRET = /PASS|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|DSN|DATABASE|_URL|_URI/i;
 export const secretsOf = (env) => (env ?? []).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])
-  .filter(([name, value]) => SECRET.test(name) && value.length >= 4).map(([, value]) => value).sort((a, b) => b.length - a.length);
+  .filter(([name]) => SECRET.test(name)).flatMap(([, value]) => value.split(/\r?\n/)) // a log comes line by line
+  .filter((value) => value.length >= 4).sort((a, b) => b.length - a.length);
 
 const UNKNOWN = { get: () => ({ update: null, checkedAt: null, checkError: null }) };
 
