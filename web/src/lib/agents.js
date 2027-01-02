@@ -24,7 +24,7 @@ export function validateAgentName(raw) {
 export function buildClaudeMcpCommand(token, origin) {
   const base = String(origin || '').trim().replace(/\/+$/, '');
   const safeToken = String(token || '');
-  return `claude mcp add --transport http nucleus ${base}/mcp --header "Authorization: Bearer ${safeToken}"`;
+  return `claude mcp add --transport http nucleus "${base}/mcp" --header "Authorization: Bearer ${safeToken}"`;
 }
 
 export const AGENT_TOOL_LABELS = {

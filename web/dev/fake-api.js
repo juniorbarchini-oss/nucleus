@@ -795,7 +795,7 @@ const agentsDb = (() => {
         at: now - 35 * 60e3,
         agent: 'agy',
         tool: 'run_command',
-        target: 'oci:pve1:304: sh -c "grep -rn \'upstream_timeout\' /etc/nginx/conf.d /var/log/nginx/error.log | tail -n 40"',
+        target: 'oci:pve1:304: grep',
         error: null,
       },
       {
